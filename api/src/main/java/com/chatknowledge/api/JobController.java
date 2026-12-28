@@ -1,67 +1,125 @@
 package com.chatknowledge.api;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.io.IOException;
+import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
 
 @RestController
 @RequestMapping("/api/jobs")
 class JobController {
     private final ChunkController chunks;
     private final Path root;
+    private final Path journal;
+    private final ObjectMapper mapper;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final Map<UUID, String> stages = new ConcurrentHashMap<>();
+    private final Map<UUID, String> stages = new LinkedHashMap<>();
+    private volatile boolean stopping;
 
-    JobController(ChunkController chunks, @Value("${documents.root}") Path root) {
+    JobController(ChunkController chunks, @Value("${documents.root}") Path root, ObjectMapper mapper) {
         this.chunks = chunks;
         this.root = root;
+        this.mapper = mapper;
+        this.journal = root.resolve("jobs.json");
+    }
+
+    private void persist() throws IOException {
+        Files.createDirectories(root);
+        Path temp = Files.createTempFile(root, ".jobs-", ".tmp");
+        try {
+            Files.write(temp, mapper.writeValueAsBytes(stages));
+            Files.move(temp, journal, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    private boolean pending(String stage) {
+        return !stage.equals("done") && !stage.equals("failed");
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    synchronized void recover() throws IOException {
+        if (!Files.exists(journal)) return;
+        var type = mapper.getTypeFactory().constructMapType(LinkedHashMap.class, UUID.class, String.class);
+        Map<UUID, String> saved = mapper.readValue(Files.readAllBytes(journal), type);
+        stages.putAll(saved);
+        stages.replaceAll((id, stage) -> pending(stage) ? "queued" : stage);
+        submit();
+    }
+
+    private void submit() {
+        stages.forEach((id, stage) -> {
+            if (pending(stage)) worker.submit(() -> process(id));
+        });
     }
 
     @GetMapping
-    Map<UUID, String> status() {
+    synchronized Map<UUID, String> status() {
         return Map.copyOf(stages);
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.ACCEPTED)
-    synchronized Map<UUID, String> enqueue(@RequestBody Set<UUID> ids) {
-        if (ids.isEmpty() || ids.size() > 100 || ids.contains(null))
+    synchronized Map<UUID, String> enqueue(@RequestBody Set<UUID> ids) throws IOException {
+        if (ids.isEmpty() || ids.size() > 100 || ids.stream().anyMatch(Objects::isNull))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         for (UUID id : ids) {
             if (!Files.isRegularFile(root.resolve(id.toString()).resolve("content")))
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
-        if (stages.values().stream().anyMatch(s -> !s.equals("done") && !s.equals("failed")))
+        if (stopping || stages.values().stream().anyMatch(this::pending))
             throw new ResponseStatusException(HttpStatus.CONFLICT);
+        var old = status();
         stages.clear();
         for (UUID id : ids) stages.put(id, "queued");
-        for (UUID id : ids) worker.submit(() -> process(id));
+        try {
+            persist();
+        } catch (IOException error) {
+            stages.clear();
+            stages.putAll(old);
+            throw error;
+        }
+        submit();
         return status();
+    }
+
+    private synchronized void stage(UUID id, String state) throws IOException {
+        stages.put(id, state);
+        persist();
     }
 
     private void process(UUID id) {
         try {
             if (!Files.exists(root.resolve(id.toString()).resolve("chunks.json"))) {
-                stages.put(id, "processing");
+                stage(id, "processing");
                 chunks.process(id);
             }
-            stages.put(id, "indexing");
+            stage(id, "indexing");
             chunks.index(id);
-            stages.put(id, "done");
+            stage(id, "done");
         } catch (Exception failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
-            stages.put(id, "failed");
+            if (stopping) return; // The journal keeps interrupted work eligible for recovery.
+            try {
+                stage(id, "failed");
+            } catch (IOException unavailable) {
+                System.getLogger("jobs").log(System.Logger.Level.ERROR, "Could not persist job failure", unavailable);
+            }
         }
     }
 
     @PreDestroy
     void shutdown() {
+        stopping = true;
         worker.shutdownNow();
     }
 }

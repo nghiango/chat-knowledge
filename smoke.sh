@@ -2,6 +2,7 @@
 # Run from the repository root after building the API and installing web dependencies.
 set -eu
 api='' web='' rag=''
+export API_PORT=18087
 work=$(mktemp -d)
 export DOCUMENTS_DIR="$work/documents" 
 cleanup() {
@@ -15,7 +16,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 start_api() {
-java -jar api/build/libs/api-0.11.0.jar --server.address=127.0.0.1 &
+java -jar api/build/libs/api-1.0.0.jar --server.address=127.0.0.1 --server.port="$API_PORT" &
 api=$!
 }
 start_api
@@ -41,6 +42,10 @@ check '{"api":"up","python":"up"}200'
 kill -0 "$rag"
 
 docs=http://127.0.0.1:5173/api/documents
+test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://example.org' "$docs")" = 403
+curl -fsS -H 'Origin: http://127.0.0.1:5173' "$docs" >/dev/null
+test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://example.org' http://127.0.0.1:8011/health)" = 403
+echo 'Passed local origin checks'
 printf 'Test document\n' > "$work/sample.txt"
 touch "$work/empty.txt"
 dd if=/dev/zero of="$work/large.txt" bs=1048576 count=11 2>/dev/null
@@ -79,8 +84,17 @@ rag/.venv/bin/python rag/server.py &
 rag=$!
 kill "$api"
 wait "$api" || true
+# Simulate an interrupted worker after the indexing stage was persisted.
+printf '{"%s":"indexing"}' "$id" > "$DOCUMENTS_DIR/jobs.json"
 start_api
 check '{"api":"up","python":"up"}200'
+for attempt in $(seq 1 30); do
+  curl -fsS http://127.0.0.1:5173/api/jobs > "$work/jobs"
+  if grep -q done "$work/jobs"; then break; fi
+  sleep 1
+done
+grep -q done "$work/jobs"
+echo "Passed job recovery after restart"
 check_index
 echo "Passed real embeddings, repeat indexing and service restarts"
 curl -fsS "$docs" > "$work/list.json"
@@ -174,7 +188,11 @@ curl -fsS "$chats" | python3 -c 'import sys,json; assert sorted(i["title"] for i
 curl -fsS -X DELETE "$other"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$other")" = 404
 echo "Passed chat restart, isolation, rename, list and deletion"
-upload sample.txt malformed.pdf 201
+upload sample.txt fake.pdf 400
+printf 'invalid\000text' > "$work/binary.txt"
+upload binary.txt binary.txt 400
+printf '%%PDF-1.7\ninvalid' > "$work/broken.pdf"
+upload broken.pdf malformed.pdf 201
 bad=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$work/result")
 python3 rag/check_stream.py "$bee" "$bad"
 curl -fsS "$docs/$bee/download" | cmp "$work/bees.txt" -

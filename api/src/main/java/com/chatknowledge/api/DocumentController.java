@@ -43,6 +43,7 @@ class DocumentController {
             try (var input = file.getInputStream()) {
                 Files.copy(input, staging.resolve("content"));
             }
+            validateContent(staging.resolve("content"), name);
             Files.writeString(staging.resolve("name"), name);
             String duplicate = null;
             for (Document existing : list()) {
@@ -84,6 +85,26 @@ class DocumentController {
         return new Document(id, Files.readString(dir.resolve("name")), Files.size(content),
                 Files.getLastModifiedTime(content).toInstant(), Files.exists(dir.resolve("chunks.json")),
                 Files.exists(dir.resolve("collection")) ? Files.readString(dir.resolve("collection")) : "", duplicate);
+    }
+
+    private void validateContent(Path file, String name) throws IOException {
+        if (name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+            try (var stream = Files.newInputStream(file)) {
+                if (!Arrays.equals(stream.readNBytes(5), "%PDF-".getBytes(StandardCharsets.US_ASCII)))
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            }
+            return;
+        }
+        try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            char[] buffer = new char[8192];
+            int count;
+            while ((count = reader.read(buffer)) != -1) {
+                for (int i = 0; i < count; i++)
+                    if (buffer[i] == 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            }
+        } catch (java.nio.charset.CharacterCodingException invalidText) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
     }
 
     private void validateName(String name) {

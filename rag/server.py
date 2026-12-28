@@ -1,4 +1,7 @@
 import json
+import os
+import runtime
+from datetime import datetime, timezone
 import re
 import vectors
 import answers
@@ -8,6 +11,21 @@ from parser import parse
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        print(json.dumps(dict(time=datetime.now(timezone.utc).isoformat(), service="rag",
+                              message=fmt % args)), flush=True)
+
+    def log_request(self, code="-", size="-"):
+        self.log_message("%s %s %s", self.command, self.path.split("?")[0], code)
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if self.headers.get("Origin") is not None or self.headers.get("Sec-Fetch-Site") is not None:
+            self.send_error(403)
+            return False
+        return True
+
     def reply(self, status, payload):
         body = json.dumps(payload, ensure_ascii=False).encode()
         self.send_response(status)
@@ -43,6 +61,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as error:
                 self.log_error("Index status failed (%s)", type(error).__name__)
                 self.reply(503, {"error": "Storage unavailable"})
+        elif self.path == "/diagnostics":
+            self.reply(200, runtime.diagnostics(vectors.MODEL))
         elif self.path == "/health":
             self.reply(200, {"status": "up"})
         else:
@@ -127,4 +147,4 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("127.0.0.1", 8011), Handler).serve_forever()
+    ThreadingHTTPServer((os.getenv("RAG_BIND", "127.0.0.1"), 8011), Handler).serve_forever()

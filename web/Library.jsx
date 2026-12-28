@@ -42,7 +42,7 @@ export default function Library({ setNames, route }) {
     try {
       await action()
     } catch (error) {
-      setMessage(({400: 'Check the filename, extension or collection name.', 413: 'File exceeds 10 MiB.',
+      setMessage(({400: 'Check the filename, collection, PDF header or UTF-8 text encoding.', 413: 'File exceeds 10 MiB.',
         503: 'Service unavailable. Check Python and retry.'})[error.message] ||
         'Could not confirm the operation. Refresh the library before retrying.')
     } finally {

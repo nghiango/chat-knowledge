@@ -1,10 +1,11 @@
 """Integration checks invoked by smoke.sh against its temporary library."""
 import json
 import sys
+import os
 import time
 from urllib.request import Request, urlopen
 
-BASE = "http://127.0.0.1:5173/api"
+BASE = os.getenv("CHECK_API", "http://127.0.0.1:5173/api")
 
 
 def request(path, payload=None, method=None):

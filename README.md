@@ -1,5 +1,126 @@
 # Chat Knowledge
 
+## v1.0.0 · Docker Desktop quick start
+
+Chat Knowledge is a single-user local RAG workspace. See the [release notes](RELEASE_NOTES.md)
+for upgrade, recovery and validation details. Keep services on loopback.
+
+From the repository root, start Docker Desktop and host Ollama. Install the models
+once if needed with `ollama pull all-minilm` and `ollama pull qwen2.5:1.5b`.
+The host provides local inference so Docker can reuse existing models.
+
+```sh
+make
+```
+
+`make`, `make run` and `make up` build and start Python, Spring and React in
+the background, wait for all three health checks and print the local URL.
+Open [Chat Knowledge](http://127.0.0.1:5173) or choose another port with
+`make WEB_PORT=5174`. Ollama runs separately on the host.
+
+Use `make status` to check service health, `make logs` to follow logs and
+`make stop` to stop the stack. `make down` also removes the containers and
+preserves the library volume. Run `make test` for an isolated Compose check
+or `make test WITH_OLLAMA=1` to include inference.
+
+Without Make, run `docker compose up --build -d --wait`. The first build
+downloads dependencies and runs Spring and Python tests. Only Nginx
+publishes a host port, bound to loopback.
+
+The native workflow below still works. Replace port 8080 in the native API examples
+with the Nginx port when using Compose.
+
+```text
+Browser → Nginx (React + /api proxy) → Spring → Python → host Ollama
+                                         ↘       ↙
+                                       knowledge volume
+```
+
+Nginx forwards /api traffic without response buffering. Spring and Python share
+/data/documents in the named knowledge volume. Both run as UID 10001. Compose uses
+a separate library from the native ~/.chat-knowledge directory. Existing native
+documents and chats are left untouched. Do not run two writers against the same SQLite files.
+
+### Configuration
+
+Defaults work on Docker Desktop. Optionally copy .env.example to .env and edit it.
+Run `docker compose up -d --build --wait` again after changing configuration.
+The .env file configures Compose. Native services use exported environment variables.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| WEB_PORT | 5173 | Local Nginx port |
+| OLLAMA_URL | http://host.docker.internal:11434 | Ollama base URL from inside Docker Desktop |
+| EMBED_MODEL | all-minilm | Or qwen3-embedding:0.6b with a separate index |
+| CHAT_MODEL | qwen2.5:1.5b | Local chat model supporting structured responses |
+| LOG_LEVEL | INFO | Spring root logging level |
+
+On Linux Engine without Docker Desktop, configure OLLAMA_URL for a trusted Ollama
+service reachable from the container. Native Python defaults to 127.0.0.1:11434.
+Document text and questions go to this URL. This is a local single-user deployment
+without TLS or user authentication. Keep the published port on loopback.
+
+### Operations
+
+```sh
+sh scripts/status.sh
+docker compose logs -f --tail=50
+docker compose down
+```
+
+The status command reports container state, API and Python health, model availability,
+HTTP request metrics, JVM memory and uptime. Spring Actuator metrics are internal to
+the Compose network. The public /api/health checks Spring and Python. The separate
+/api/diagnostics endpoint checks Ollama model tags without running inference.
+If it reports missing models, pull them on the host and click the sidebar status
+indicator. Uploads, parsing and stored chat history remain available without Ollama.
+
+Nginx access logs, Python request logs and Spring application logs use JSON.
+Docker rotates each service's logs at 10 MB with three files retained.
+The API and Python health checks intentionally do not require Ollama.
+
+### Data and backups
+
+`docker compose down` preserves the named volume. **Do not add --volumes** unless
+you intend to permanently delete this Compose library. The volume includes uploaded
+files, plaintext chat history, chunks and SQLite databases. Let background jobs
+finish before stopping the services. To export a consistent local backup while stopped:
+
+```sh
+docker compose stop
+umask 077
+mkdir -p backups
+docker compose run --rm --no-deps -T rag python storage.py audit
+docker compose run --rm --no-deps -T rag python storage.py backup > "backups/knowledge-$(date +%Y%m%d-%H%M%S).zip"
+docker compose up -d --wait
+```
+
+Archives are unencrypted. Keep them private and check that backup exited successfully.
+Restore accepts only trusted v1 ZIP archives and requires a new documents directory.
+Reindex any documents listed under `staleIndexes` after startup. To restore, use a fresh Compose project name and an empty
+volume. Replace the archive path with your trusted backup. Stop the original stack
+or use another WEB_PORT before starting the restored project.
+
+```sh
+docker compose -p restored run --build --rm --no-deps -T rag python storage.py restore < backups/your-archive.zip
+WEB_PORT=5174 docker compose -p restored up -d --build --wait
+```
+
+### Automated checks
+
+GitHub Actions runs the Compose checks on pushes and pull requests. Run either
+command from the repository root with Docker Compose, curl and Python 3 installed.
+
+```sh
+sh scripts/verify-compose.sh
+WITH_OLLAMA=1 sh scripts/verify-compose.sh
+```
+
+The first command deliberately disconnects Ollama. The second also tests real
+inference, stream cancellation and background indexing with the default two models.
+Each uses a unique project and test volume, recreates containers to check persistence,
+and removes that test volume on exit. Override TEST_PORT if 15173 is occupied.
+
 ## v0.11 · Streaming and background work
 
 Restart the three services with the usual commands below. No new models or packages
@@ -32,9 +153,8 @@ Select files in Documents and choose **Process & index**. Spring runs one batch
 at a time, sequentially, even if the tab closes. The UI polls every second during
 a batch and shows queued, processing, indexing, done or failed per file. A failure
 does not block other files. The progress bar counts finished files, including failures.
-Jobs and status are held in Spring memory. Restarting Spring clears the queue.
-Completed chunks and indexes remain on disk. Check status before resubmitting
-interrupted files. Individual processing and reindex controls remain synchronous.
+Spring saves job status in `jobs.json` and requeues unfinished jobs on startup.
+Interrupted processing may run again. Check job status before resubmitting. Individual processing and reindex controls remain synchronous.
 
 ### Retrieval timing
 
@@ -116,11 +236,10 @@ rag/.venv/bin/python rag/evaluate.py
 EMBED_MODEL=qwen3-embedding:0.6b rag/.venv/bin/python rag/evaluate.py
 ```
 
-The script creates eight temporary documents and checks ten labeled queries.
-Both models ranked the expected document first on 8/10 with cosine and 10/10
-with hybrid ranking. Mean reciprocal rank rose from 0.90 to 1.00. Both improvements
-were incident-ID questions. This small fixture checks ranking behavior and does
-not measure general answer quality or establish a multilingual advantage.
+The script tests 20 labeled queries against 16 temporary documents and requires
+at least 90% hybrid top-1 accuracy. Both models scored 18/20 with cosine.
+Hybrid ranking scored 19/20 with MiniLM and 20/20 with Qwen3.
+This small fixture measures retrieval ranking only.
 
 ## v0.8 · Chat workspace
 
@@ -308,6 +427,7 @@ time comes from the stored content's modification time.
 
 This local, single-user prototype has no authentication. Use trusted files only.
 Validation checks the extension (.txt, .md, .pdf), filename and size (1 byte to 10 MiB).
+Text must be UTF-8 without NUL bytes. PDFs must start with `%PDF-`. These checks cannot detect malware or guarantee successful extraction.
 Invalid uploads return 400 and oversized uploads return 413. Content extraction is a separate step.
 
 ## v0.1 · Connectivity
@@ -350,9 +470,9 @@ Stop each process with Ctrl+C.
 
 Spring accepts a different Python base URL via `RAG_URL`. When Python is unavailable, Spring returns 503 with `{"api":"up","python":"down"}`. When Spring is unreachable, the UI shows Python as **Unknown**.
 
-## Verify v0.11
+## Verify native v1.0
 
-With both models installed, Ollama running and all three project services stopped and the default ports free, run from the repository root.
+With both models installed, Ollama running and all three project services stopped and ports 18087, 8011 and 5173 free, run from the repository root.
 
 ```sh
 (cd rag && .venv/bin/python -m unittest)

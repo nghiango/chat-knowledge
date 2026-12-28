@@ -5,9 +5,10 @@ from urllib.request import Request, urlopen
 
 import vectors
 import ranking
+import runtime
 import streaming
 
-MODEL = "qwen2.5:1.5b"
+MODEL = runtime.CHAT_MODEL
 MIN_SCORE = 0.30
 SCHEMA = {
     "type": "object",
@@ -33,7 +34,7 @@ def generate(query, hits, history=None, publish=None):
                 options=dict(temperature=0, num_ctx=8192, num_predict=512),
                 messages=[dict(role="system", content=system),
                           dict(role="user", content=json.dumps(context, ensure_ascii=False))])
-    request = Request("http://127.0.0.1:11434/api/chat", data=json.dumps(body).encode(),
+    request = Request(runtime.OLLAMA_URL + "/api/chat", data=json.dumps(body).encode(),
                       headers={"Content-Type": "application/json"})
     with urlopen(request, timeout=120) as response:
         if publish:

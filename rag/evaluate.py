@@ -9,6 +9,14 @@ from unittest.mock import patch
 import vectors
 
 DOCUMENTS = {
+    "orchard": "Apple trees in the orchard need pruning in late winter before spring buds open.",
+    "passport": "Renew a passport six months before international travel to avoid entry problems.",
+    "bakery": "Leave sourdough in the refrigerator overnight for a slow fermentation.",
+    "bike": "A bicycle chain needs lubricant when it squeaks while pedaling.",
+    "budget": "Quarterly expense reports must be submitted to the finance team by Friday.",
+    "backup": "Archive project files every Sunday and store a copy on an external drive.",
+    "train": "Le train pour Lyon part de la gare à midi.",
+    "support": "Support ticket HELP-47 concerns a missing printer driver.",
     "bees": "Honeybees move pollen between flowers, enabling plants to produce seeds.",
     "space": "Saturn is a planet with rings made of ice and rocky particles.",
     "incident": "INC-4821: The cache eviction policy caused intermittent failures.",
@@ -19,6 +27,16 @@ DOCUMENTS = {
     "solar": "Photovoltaic panels convert sunlight into electrical energy.",
 }
 CASES = [
+    ("When should apple branches be pruned?", "orchard"),
+    ("How far ahead should I renew my passport?", "passport"),
+    ("Where should sourdough ferment overnight?", "bakery"),
+    ("Why does my bicycle squeak?", "bike"),
+    ("Who receives quarterly expenses?", "budget"),
+    ("What day are reports due to finance?", "budget"),
+    ("How often are project files archived?", "backup"),
+    ("À quelle heure part le train pour Lyon ?", "train"),
+    ("When does the train to Lyon leave?", "train"),
+    ("What is HELP-47 about?", "support"),
     ("How do insects help plants reproduce?", "bees"),
     ("Which planet has icy rings?", "space"),
     ("What was the resolution for incident INC-4821?", "incident"),
@@ -51,6 +69,8 @@ def evaluate():
             hits = vectors.search(query, len(DOCUMENTS), hybrid=mode)
             times.append((perf_counter() - start) * 1000)
             ranks.append([hit["documentId"] for hit in hits].index(target) + 1)
+        if mode and ranks.count(1) / len(CASES) < .90:
+            raise AssertionError(f"Hybrid retrieval below release target: {ranks}")
         print(vectors.MODEL, label, "median ms", round(median(times), 2), "ranks", ranks,
               "top1", ranks.count(1), "of", len(ranks),
               "MRR", round(sum(1 / r for r in ranks) / len(ranks), 3))

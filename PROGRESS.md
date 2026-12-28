@@ -165,3 +165,43 @@ Next planned milestone is v0.11, streaming and performance.
 - The queue survives browser reloads only while Spring stays running. Query cache entries expire by eviction or Python restart.
 
 Next planned milestone is v0.12, infrastructure and deployment.
+
+## v0.12 · Local infrastructure
+
+- [x] Inspect deployment environment. Use host Ollama on Docker Desktop and publish only the loopback Nginx port.
+- [x] Build Spring, Python and React images with shared persistent storage and Compose configuration.
+- [x] Add health checks, metrics, structured logs and model diagnostics.
+- [x] Automate CI and verify startup, persistence and proxy streaming with isolated data.
+- [x] Document startup, monitoring, backups and limitations.
+
+### v0.12 verification
+
+- Docker Desktop on ARM64 built all three images. Native Gradle tests and packaging passed. Python ran 21 tests locally and inside the image.
+- Disposable stack with host Ollama passed model diagnostics, proxied streaming, cancellation, cited response, mixed background jobs and storage persistence after container recreation.
+- The local CI path with Ollama intentionally unavailable passed health, model diagnostics, upload, parsing, internal Actuator metrics and volume persistence. Disposable volumes were removed.
+- The GitHub Actions workflow is configured but has not run on GitHub. Backup and restore commands are documented and have not been exercised against a live library.
+- The stack targets single-user Docker Desktop. Host Ollama and the selected models remain prerequisites for inference. Native and Compose libraries are separate.
+
+Next planned milestone is v1.0, release hardening and validation.
+
+## v1.0.0 · Local release checklist
+
+- [x] Define the release target as single-user, loopback-only operation. Keep existing data and APIs compatible.
+- [x] Harden browser access, request sizes and upload validation. Centralize model configuration.
+- [x] Persist background job state and recover interrupted work after restart.
+- [x] Build and exercise offline backup, restore and consistency checks in disposable storage.
+- [x] Expand the labeled retrieval evaluation. Require at least 90% hybrid top-1 on each local model.
+- [x] Run native and Compose tests, browser checks and document release decisions.
+
+### v1.0.0 verification
+
+- Spring tests and bootJar passed. All 23 Python tests passed under each embedding configuration. Native smoke passed, including recovery of a simulated interrupted job.
+- The browser displayed the matching bees.txt passage and preserved the answer and citation after reload.
+- Compose passed with host Ollama and with Ollama unavailable. Both runs verified offline ZIP recovery, audit and volume persistence. The inference run restored two documents and one chat with zero stale indexes.
+- On 16 documents and 20 queries, cosine ranked the expected document first 18 times for each model. Hybrid scored 19/20 with MiniLM and 20/20 with Qwen3. MiniLM ranked the Tokyo–Kyoto result second. This fixture covers retrieval only.
+- Local release scope and recovery procedures are in [release notes](RELEASE_NOTES.md). No tag or publication was performed.
+
+### v1.0.0 · Makefile
+
+- [x] Add one-command Docker startup, service management and isolated test targets. Document them in the README.
+- [x] Verify default startup on port 15179, three healthy services, API connectivity, status and teardown in a disposable Compose project.

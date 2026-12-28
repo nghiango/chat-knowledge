@@ -72,7 +72,11 @@ export default function Chat() {
     try {
       const response = await fetch('/api/health', { signal: AbortSignal.timeout(6000) })
       const data = await response.json()
-      setHealth(data.api === 'up' ? data.python === 'up' ? 'Services online' : 'Python offline' : 'API offline')
+      if (data.api !== 'up') return setHealth('API offline')
+      if (data.python !== 'up') return setHealth('Python offline')
+      const report = await fetch('/api/diagnostics', { signal: AbortSignal.timeout(6000) })
+      const models = await report.json()
+      setHealth(models.ready ? 'Services online' : models.ollama === 'up' ? 'Model missing' : 'Ollama unavailable')
     } catch {
       setHealth('API offline')
     } finally {
@@ -234,7 +238,7 @@ export default function Chat() {
             backToChat()
           })}><MessageSquare /><span>{c.title}</span></button>)}
       </div>
-      <button className="health" title="Check Spring and Python" onClick={check} disabled={checking}>
+      <button className="health" title="Check Spring, Python and Ollama" onClick={check} disabled={checking}>
         <Activity />{checking ? 'Checking services…' : health}
         <i className={health === 'Services online' ? 'online' : ''} />
       </button>

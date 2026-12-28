@@ -12,13 +12,11 @@ from urllib.request import Request, urlopen
 import sqlite_vec
 
 import ranking
+import runtime
 
-MODEL = os.getenv("EMBED_MODEL", "all-minilm")
+MODEL = runtime.EMBED_MODEL
 WRITE_LOCK = Lock()
-MODELS = {
-    "all-minilm": (384, "vectors.sqlite3"),
-    "qwen3-embedding:0.6b": (1024, "vectors-qwen3.sqlite3"),
-}
+MODELS = runtime.MODELS
 DIM, DATABASE = MODELS[MODEL]
 ROOT = Path(os.getenv("DOCUMENTS_DIR", Path.home() / ".chat-knowledge/documents"))
 
@@ -28,7 +26,7 @@ def embed(texts):
     windows = [[text[i:i+200] for i in range(0, len(text), 200)] for text in texts]
     inputs = [part for group in windows for part in group]
     body = json.dumps(dict(model=MODEL, input=inputs, truncate=False)).encode()
-    request = Request("http://127.0.0.1:11434/api/embed", data=body,
+    request = Request(runtime.OLLAMA_URL + "/api/embed", data=body,
                       headers={"Content-Type": "application/json"})
     with urlopen(request, timeout=60) as response:
         rows = json.load(response)["embeddings"]

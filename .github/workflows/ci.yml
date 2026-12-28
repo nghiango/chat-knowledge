@@ -1,0 +1,14 @@
+name: Build and verify
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate configuration
+        run: docker compose config --quiet
+      - name: Build, run unit tests and verify the stack
+        run: sh scripts/verify-compose.sh
