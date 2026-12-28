@@ -1,0 +1,91 @@
+import json
+import re
+import vectors
+import answers
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from parser import parse
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, status, payload):
+        body = json.dumps(payload, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        match = re.fullmatch(r"/index/([a-f0-9-]{36})/([a-f0-9]{64})", self.path)
+        if match:
+            try:
+                self.reply(200, vectors.status(*match.groups()))
+            except Exception as error:
+                self.log_error("Index status failed (%s)", type(error).__name__)
+                self.reply(503, {"error": "Storage unavailable"})
+        elif self.path == "/health":
+            self.reply(200, {"status": "up"})
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        match = re.fullmatch(r"/index/([a-f0-9-]{36})", self.path)
+        if not match and self.path not in ("/ask", "/search", "/parse/md", "/parse/txt", "/parse/pdf"):
+            self.send_error(404)
+            return
+        length = self.headers.get("Content-Length", "")
+        if not length.isdecimal() or len(length) > 8 or int(length) > (72 if match else 10) * 1024 * 1024:
+            self.send_error(413)
+            return
+        if self.path in ("/search", "/ask") and int(length) > 32768:
+            self.send_error(413)
+            return
+        data = self.rfile.read(int(length))
+        if self.path in ("/search", "/ask"):
+            try:
+                payload = json.loads(data)
+                query = payload["query"]
+                previous = payload.get("previous")
+                if previous is not None and (not isinstance(previous, dict) or
+                        not all(isinstance(previous.get(k), str) for k in ("query", "answer"))):
+                    raise ValueError()
+                limit = payload.get("topK", 5)
+                if (not isinstance(query, str) or not 1 <= len(query.strip()) <= 2000
+                        or type(limit) is not int or not 1 <= limit <= 20):
+                    raise ValueError()
+            except (KeyError, TypeError, ValueError):
+                self.reply(400, {"error": "Invalid query or topK"})
+                return
+            try:
+                if self.path == "/ask":
+                    results = answers.answer(query.strip(), limit, previous)
+                else:
+                    results = vectors.search(query.strip(), limit)
+            except Exception as error:
+                self.log_error("Search failed (%s)", type(error).__name__)
+                self.reply(503, {"error": "Search unavailable"})
+                return
+            self.reply(200, results)
+            return
+        if match:
+            try:
+                result = vectors.index(match[1], data)
+            except Exception as error:
+                self.log_error("Indexing failed (%s)", type(error).__name__)
+                self.reply(503, {"error": "Indexing unavailable"})
+                return
+            self.reply(200, result)
+            return
+        try:
+            chunks = parse(data, self.path.split("/")[-1])
+        except Exception as error:
+            # PDF decoders raise a variety of exceptions for damaged input.
+            self.log_error("Extraction failed (%s)", type(error).__name__)
+            self.reply(422, {"error": "Could not extract readable text"})
+            return
+        self.reply(200, chunks)
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("127.0.0.1", 8011), Handler).serve_forever()
