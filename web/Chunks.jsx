@@ -3,18 +3,18 @@ import React, { useState } from 'react'
 
 export default function Chunks({ item }) {
   const [chunks, setChunks] = useState(null)
-  const [saved, setSaved] = useState(false)
+  const [revision, setRevision] = useState(0)
   const [position, setPosition] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const ready = saved || item.processed
+  const ready = revision > 0 || item.processed
 
-  async function open() {
+  async function open(reprocess = false) {
     setBusy(true)
     setError('')
     try {
       const response = await fetch('/api/documents/' + item.id + '/chunks', {
-        method: ready ? 'GET' : 'POST'
+        method: ready && !reprocess ? 'GET' : 'POST'
       })
       if (!response.ok) {
         setError(response.status === 422 ? 'No readable text. Try UTF-8 text or an unencrypted PDF with selectable text.' :
@@ -25,7 +25,7 @@ export default function Chunks({ item }) {
       const data = await response.json()
       setChunks(data)
       setPosition(0)
-      setSaved(true)
+      if (!ready || reprocess) setRevision(value => value + 1)
     } catch {
       setError('Could not reach the API. Try again.')
     } finally {
@@ -35,11 +35,12 @@ export default function Chunks({ item }) {
 
   const chunk = chunks?.[position]
   return <>
-    {ready && <VectorIndex id={item.id} />}
+    {ready && <VectorIndex key={revision} id={item.id} />}
     {!chunks ? <>
-    <button disabled={busy} onClick={open}>
+    <button disabled={busy} onClick={() => open()}>
       {busy ? 'Loading…' : ready ? 'View chunks' : 'Process document'}
     </button>
+    {ready && <button disabled={busy} onClick={() => open(true)}>Reprocess</button>}
     <div role="alert">{error}</div>
     </> : <section>
     <div aria-live="polite">

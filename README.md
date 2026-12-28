@@ -1,5 +1,83 @@
 # Chat Knowledge
 
+## v0.10 · Document management
+
+Existing documents start **Unfiled**. No migration is needed. Spring and Python
+must point to the same DOCUMENTS_DIR. Use **Documents** to filter filenames,
+sort by newest, name or size, and download the original file. Uploading identical
+bytes shows a duplicate notice and preserves both copies with separate IDs.
+
+- **Rename** keeps the extension and document ID. **Move** assigns one case-sensitive
+  collection name (up to 80 characters). Enter a new name to create a collection or
+  clear the field to unfile. Empty collections disappear from the library.
+- Use **Select visible** or individual checkboxes, then **Process & index**.
+  The browser processes missing chunks and indexes each selected document in sequence
+  using the active model. Keep the tab open. Failed items stay selected for retry.
+- Choose a collection in chat or Search to restrict retrieval before ranking.
+  Each chat turn records its scope. Reopening a chat restores its latest scope.
+  Only recent turns with matching scope are included for follow-ups. Collections
+  organize the shared library and do not provide access control.
+- **Delete** permanently removes the file, chunks and both models' vector rows after
+  confirmation. If Python is offline the API restores the document and returns 503.
+  Saved chat excerpts remain readable, including earlier filenames. To remove those
+  excerpts, delete the corresponding chats separately.
+
+| Endpoint | Behavior |
+| --- | --- |
+| PATCH /api/documents/{id} | Send either `{"name":"notes.md"}` or `{"collection":"Research"}` |
+| GET /api/documents/{id}/download | Original bytes as an attachment |
+| DELETE /api/documents/{id} | Remove the document and indexes, returning 204 |
+
+Search, Ask and chat message requests accept an optional `collection` field.
+Omit it or use null for all documents, an empty string for Unfiled, or the exact
+name for one collection. No reindex is required after a rename or move.
+
+## v0.9 · Hybrid retrieval
+
+Existing MiniLM indexes work immediately. Search, Ask and chat combine cosine
+similarity with SQLite FTS5 keyword ranking. Use a Python build supporting FTS5
+and SQLite extension loading. No extra Python packages are needed.
+
+- The hybrid rank adds 0.20 divided by the one-based BM25 rank to the cosine
+  score for keyword hits. Exact matches for all mixed letter-and-digit identifiers
+  (such as INC-4821) take priority. The API's score remains raw cosine similarity.
+- Text duplicates after Unicode normalization, case folding and whitespace
+  normalization share one result. The highest-ranked copy supplies the citation.
+- The service scans current vectors and builds an in-memory candidate list and
+  temporary keyword index per query. This favors small local collections.
+- New chunks prefer paragraph, line, sentence and word endings within the last
+  200 characters of a 1,000-character window. To apply this to existing files,
+  choose **Reprocess** in Documents, then **Index chunks** if the revision changed.
+  Reprocessing replaces saved chunks. Stale vectors are excluded until reindexed.
+
+### Optional multilingual retrieval
+
+The default is all-minilm. To switch, stop only the Python service and run these
+commands from the repository root with Ollama running.
+
+```sh
+ollama pull qwen3-embedding:0.6b
+EMBED_MODEL=qwen3-embedding:0.6b rag/.venv/bin/python rag/server.py
+```
+
+Index each processed file once for this model. Its 1,024-dimensional vectors use
+a separate vectors-qwen3.sqlite3 database. Restart Python without EMBED_MODEL to
+return to MiniLM. Changing models does not change document chunks or history.
+The generator stays on Qwen 2.5. Follow-up detection still uses English cues.
+
+### Reproduce the retrieval comparison
+
+```sh
+rag/.venv/bin/python rag/evaluate.py
+EMBED_MODEL=qwen3-embedding:0.6b rag/.venv/bin/python rag/evaluate.py
+```
+
+The script creates eight temporary documents and checks ten labeled queries.
+Both models ranked the expected document first on 8/10 with cosine and 10/10
+with hybrid ranking. Mean reciprocal rank rose from 0.90 to 1.00. Both improvements
+were incident-ID questions. This small fixture checks ranking behavior and does
+not measure general answer quality or establish a multilingual advantage.
+
 ## v0.8 · Chat workspace
 
 Run `cd web && npm ci` to install the new UI dependencies. Start the existing
@@ -29,8 +107,8 @@ Spring stores plain JSON under `DOCUMENTS_DIR/chats/` (default
 cited text. Keep this single-user app local. Saved sources are snapshots and can
 differ from the current index. All conversations share the same document library.
 
-English follow-up cues such as “they” and “what about” use the immediately preceding
-question and answer (up to 500 characters each) to clarify the query. This heuristic
+English follow-up cues such as “they” and “what about” use up to three recent
+turns (350 characters per question and per answer) to clarify the query. This heuristic
 can miss references. Each reply still requires fresh evidence from the index.
 
 | Spring endpoint | Action |
@@ -68,7 +146,7 @@ curl -sS http://127.0.0.1:8080/api/ask \
 ```
 
 The request uses the search contract below. Ask considers at most five passages
-with cosine scores of at least 0.30. This starting threshold can miss relevant
+with cosine scores of at least 0.30 or exact identifier matches. This starting threshold can miss relevant
 text. Python sends only the question and selected passage text to local Qwen.
 It matches supporting quotes to the retrieved text after normalizing whitespace
 and resolves source metadata from the index.
@@ -98,8 +176,8 @@ curl -sS http://127.0.0.1:8080/api/search \
 ```
 
 The JSON array contains `documentId`, `filename`, zero-based `chunkIndex`, `page`
-(null for plain text and Markdown), `text` and `score`. Cosine similarity sorts
-passages from highest to lowest. Scores are not probabilities. There is no minimum
+(null for plain text and Markdown), `text` and `score`. Hybrid ranking determines result order.
+Scores are cosine similarities, not probabilities. There is no minimum
 score, so unrelated passages can appear. Search returns excerpts without generating answers.
 
 The query must contain 1–2,000 characters after trimming. The optional integer
@@ -128,7 +206,7 @@ Spring exposes GET (status) and POST (index) at
 A missing document or chunks file returns 404. Indexing failures return 503.
 Ollama generates both document and query embeddings.
 
-Python stores one 384-dimensional cosine vector per chunk in the sqlite-vec
+By default Python stores one 384-dimensional cosine vector per chunk in the sqlite-vec
 table `vectors` in `~/.chat-knowledge/documents/vectors.sqlite3`, including text,
 page, document ID, chunk index, model and chunk-file SHA-256. Status only counts
 the current revision. Reindex after changing chunks to replace stale rows.
@@ -228,7 +306,7 @@ Stop each process with Ctrl+C.
 
 Spring accepts a different Python base URL via `RAG_URL`. When Python is unavailable, Spring returns 503 with `{"api":"up","python":"down"}`. When Spring is unreachable, the UI shows Python as **Unknown**.
 
-## Verify v0.8
+## Verify v0.10
 
 With both models installed, Ollama running and all three project services stopped and the default ports free, run from the repository root.
 

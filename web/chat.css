@@ -93,3 +93,12 @@ aside .reply { white-space:pre-wrap; font-size:14px }
   .composer { width:calc(100% - 28px) }
 }
 @media(max-height:580px) { .initial { justify-content:flex-start; padding:0 } .welcome svg { display:none } }
+fieldset { min-width:0; border:0; margin:0; padding:0 }
+select { background:var(--card); color:var(--ink); border:1px solid var(--stroke); border-radius:8px; padding:8px; font:inherit; font-size:14px; max-width:100% }
+.page select { margin:4px 8px 10px 0; max-width:90% }
+.tools select { min-width:0; max-width:65%; margin-right:auto }
+.page input[type=checkbox] { width:auto; display:inline; margin:0 10px 0 0; accent-color:var(--accent) }
+.actions { font-size:14px; margin-bottom:8px }
+.actions a { margin-right:12px }
+.actions button { padding:6px 10px }
+.question small { margin:4px 0 0 }

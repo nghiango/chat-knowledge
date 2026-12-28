@@ -1,3 +1,4 @@
+import Collection from './Collection.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { ArrowUp, BookOpen, FileText, MessageSquare, Moon, PanelLeft, Pencil, Plus,
   RefreshCw, Search as SearchIcon, Sun, Trash2, X, Activity, LibraryBig } from 'lucide-react'
@@ -22,7 +23,7 @@ function Turn({ turn }) {
   const { answer, sources } = turn.result
   const source = sources[selected]
   return <article>
-    <div className="question">{turn.query}</div>
+    <div className="question">{turn.query}{turn.collection != null && <small>{turn.collection || 'Unfiled'}</small>}</div>
     <div className="reply">
       {answer ? <Answer>{answer}</Answer> : 'Insufficient evidence. Try a more specific question or index additional documents.'}
       {sources.map((item, i) => <button key={i} className="cite"
@@ -38,6 +39,8 @@ function Turn({ turn }) {
 }
 
 export default function Chat() {
+  const [names, setNames] = useState([])
+  const [scope, setScope] = useState(null)
   const [list, setList] = useState([])
   const [chat, setChat] = useState(null)
   const [draft, setDraft] = useState('')
@@ -118,11 +121,16 @@ export default function Chat() {
     setList(current => [next.summary, ...current.filter(c => c.id !== next.summary.id)])
   }
 
+  function restore(next) {
+    setChat(next)
+    setScope(next?.turns.at(-1)?.collection ?? null)
+  }
+
   async function load() {
     const chats = await request()
     setList(chats)
     const target = chats.find(c => c.id === id) || chats[0]
-    setChat(target ? await request('/' + target.id) : null)
+    restore(target ? await request('/' + target.id) : null)
     if (target?.id !== id) setDraft('')
   }
 
@@ -139,7 +147,7 @@ export default function Chat() {
       const active = chat || await request('', 'POST')
       if (!chat) remember(active)
       remember(await request('/' + active.summary.id + '/messages', 'POST',
-        { query, expectedTurns: active.turns.length }))
+        { query, collection: scope, expectedTurns: active.turns.length }))
       setDraft('')
     })
   }
@@ -189,7 +197,7 @@ export default function Chat() {
         {!list.length && !busy && <small>No conversations yet</small>}
         {list.map(c => <button key={c.id} disabled={!!busy} title={c.title}
           aria-current={page === 'Chat' && c.id === id} onClick={() => run('Opening…', async () => {
-            setChat(await request('/' + c.id))
+            restore(await request('/' + c.id))
             if (id !== c.id) setDraft('')
             backToChat()
           })}><MessageSquare /><span>{c.title}</span></button>)}
@@ -231,7 +239,8 @@ export default function Chat() {
                 }
               }} />
             <div className="tools">
-              <a href="#documents"><FileText />Library</a>
+              <a href="#documents" title="Open library" aria-label="Library"><FileText /></a>
+              <Collection names={names} value={scope} change={setScope} />
               <button className="primary" aria-label="Send" disabled={!!busy || !draft.trim()}><ArrowUp /></button>
             </div>
           </form>
@@ -241,8 +250,8 @@ export default function Chat() {
           </div> : <small>Check the cited passages for accuracy.</small>}
         </div>
       </div>
-      <div className="page" hidden={page !== 'Search'}><Search /></div>
-      <div className="page" hidden={page !== 'Documents'}><Library /></div>
+      <div className="page" hidden={page !== 'Search'}><Search key={JSON.stringify(scope)} scope={scope} setScope={setScope} names={names} /></div>
+      <div className="page" hidden={page !== 'Documents'}><Library setNames={setNames} route={route} /></div>
     </main>
   </div>
 }

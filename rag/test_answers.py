@@ -28,15 +28,16 @@ class AnswerTests(unittest.TestCase):
         result = answers.answer("when", 20)
         self.assertEqual(result["sources"], [source])
         self.assertEqual(result["answer"], "2020")
-        search.assert_called_once_with("when", 5)
+        search.assert_called_once_with("when", 5, collection=None)
 
     def test_follow_up_uses_history_only_for_context(self, generate, search):
-        previous = dict(query="Tell me about bees", answer="They move pollen.")
+        previous = [dict(query="Tell me about bees", answer="They move pollen."),
+                    dict(query="Tell me more", answer="They visit flowers.")]
         search.return_value = [dict(score=0.9, text="Flowers produce seeds.")]
         generate.return_value = dict(supported=True, answer="Pollen", quotes=["They move pollen."])
         self.assertIsNone(answers.answer("What do they move?", 5, previous)["answer"])
         self.assertIn("bees", search.call_args.args[0])
         self.assertEqual(generate.call_args.args[2], previous)
         answers.answer("Describe Saturn", 5, previous)
-        search.assert_called_with("Describe Saturn", 5)
+        search.assert_called_with("Describe Saturn", 5, collection=None)
         self.assertIsNone(generate.call_args.args[2])

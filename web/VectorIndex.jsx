@@ -37,7 +37,7 @@ export default function VectorIndex({ id }) {
   return <div>
     <small role="status">{status?.count
       ? status.count + ' indexed · ' + status.model + ' · ' + status.dimensions + ' dimensions'
-      : error || (status ? 'Not indexed' : 'Checking index…')}</small>
+      : error || (status ? 'Not indexed · ' + status.model : 'Checking index…')}</small>
     <button disabled={busy || (!status && !error)} onClick={index}>
       {busy ? 'Indexing…' : status?.count ? 'Reindex' : 'Index chunks'}
     </button>

@@ -29,6 +29,19 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def do_DELETE(self):
+        match = re.fullmatch(r"/index/([a-f0-9-]{36})", self.path)
+        if not match:
+            self.send_error(404)
+            return
+        try:
+            vectors.remove(match[1])
+        except Exception as error:
+            self.log_error("Vector removal failed (%s)", type(error).__name__)
+            self.reply(503, {"error": "Storage unavailable"})
+            return
+        self.reply(200, {"removed": True})
+
     def do_POST(self):
         match = re.fullmatch(r"/index/([a-f0-9-]{36})", self.path)
         if not match and self.path not in ("/ask", "/search", "/parse/md", "/parse/txt", "/parse/pdf"):
@@ -46,9 +59,13 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 payload = json.loads(data)
                 query = payload["query"]
-                previous = payload.get("previous")
-                if previous is not None and (not isinstance(previous, dict) or
-                        not all(isinstance(previous.get(k), str) for k in ("query", "answer"))):
+                collection = payload.get("collection")
+                if collection is not None and (not isinstance(collection, str) or len(collection) > 80):
+                    raise ValueError()
+                history = payload.get("history", [])
+                if not isinstance(history, list) or len(history) > 3 or any(
+                        not isinstance(turn, dict) or not all(isinstance(turn.get(k), str)
+                        for k in ("query", "answer")) for turn in history):
                     raise ValueError()
                 limit = payload.get("topK", 5)
                 if (not isinstance(query, str) or not 1 <= len(query.strip()) <= 2000
@@ -59,9 +76,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 if self.path == "/ask":
-                    results = answers.answer(query.strip(), limit, previous)
+                    results = answers.answer(query.strip(), limit, history, collection)
                 else:
-                    results = vectors.search(query.strip(), limit)
+                    results = vectors.search(query.strip(), limit, collection=collection)
             except Exception as error:
                 self.log_error("Search failed (%s)", type(error).__name__)
                 self.reply(503, {"error": "Search unavailable"})
@@ -70,7 +87,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if match:
             try:
-                result = vectors.index(match[1], data)
+                result = vectors.index(match[1], data, require_source=True)
             except Exception as error:
                 self.log_error("Indexing failed (%s)", type(error).__name__)
                 self.reply(503, {"error": "Indexing unavailable"})

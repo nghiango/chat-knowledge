@@ -38,3 +38,9 @@ class ParserTests(unittest.TestCase):
         buf = BytesIO()
         writer.write(buf)
         self.assertEqual(parse(buf.getvalue(), "pdf"), [dict(index=0, page=2, text="Hello PDF")])
+
+    def test_paragraph_boundary(self):
+        text = "a" * 860 + "\n\n" + "b" * 400
+        first, second = parse(text.encode(), "txt")
+        self.assertTrue(first["text"].endswith("\n\n"))
+        self.assertEqual(first["text"] + second["text"][150:], text)

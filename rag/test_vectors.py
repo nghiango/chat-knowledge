@@ -13,7 +13,7 @@ class VectorTests(unittest.TestCase):
         data = b'[{"index":0,"page":2,"text":"hello"}]'
         revision = hashlib.sha256(data).hexdigest()
         with tempfile.TemporaryDirectory() as tmp, patch.object(vectors, "ROOT", Path(tmp)), \
-                patch.object(vectors, "embed", return_value=[b"\x01" * 1536]) as embed:
+                patch.object(vectors, "embed", return_value=[b"\x01" * (4 * vectors.DIM)]) as embed:
             vectors.index("one", data)
             vectors.index("two", data)
             vectors.index("one", data)
@@ -25,3 +25,15 @@ class VectorTests(unittest.TestCase):
             with closing(vectors.connect()) as db:
                 rows = db.execute("SELECT page, chunk_index, content FROM vectors").fetchall()
                 self.assertEqual(rows, [(2, 0, "hello")] * 2)
+
+    def test_cleanup_both_stores(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(vectors, "ROOT", Path(tmp)):
+            for size, name in vectors.MODELS.values():
+                with patch.object(vectors, "DIM", size), closing(vectors.connect(name)) as db, db:
+                    for doc in ("remove", "keep"):
+                        db.execute("INSERT INTO vectors(embedding,document_id) VALUES (?,?)",
+                                   (bytes(size * 4), doc))
+            vectors.remove("remove")
+            for _, name in vectors.MODELS.values():
+                with closing(vectors.connect(name)) as db:
+                    self.assertEqual(db.execute("SELECT document_id FROM vectors").fetchall(), [("keep",)])

@@ -3,14 +3,22 @@ import json
 import math
 import os
 import sqlite3
+from threading import Lock
 from contextlib import closing
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 import sqlite_vec
 
-MODEL = "all-minilm"
-DIM = 384
+import ranking
+
+MODEL = os.getenv("EMBED_MODEL", "all-minilm")
+WRITE_LOCK = Lock()
+MODELS = {
+    "all-minilm": (384, "vectors.sqlite3"),
+    "qwen3-embedding:0.6b": (1024, "vectors-qwen3.sqlite3"),
+}
+DIM, DATABASE = MODELS[MODEL]
 ROOT = Path(os.getenv("DOCUMENTS_DIR", Path.home() / ".chat-knowledge/documents"))
 
 
@@ -35,14 +43,14 @@ def embed(texts):
         yield sqlite_vec.serialize_float32([value / norm for value in vector])
 
 
-def connect():
+def connect(database=DATABASE):
     ROOT.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(ROOT / "vectors.sqlite3")
+    db = sqlite3.connect(ROOT / database)
     db.enable_load_extension(True)
     sqlite_vec.load(db)
     db.enable_load_extension(False)
-    db.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS vectors USING vec0(
-        embedding float[384] distance_metric=cosine, document_id text,
+    db.execute(f"""CREATE VIRTUAL TABLE IF NOT EXISTS vectors USING vec0(
+        embedding float[{DIM}] distance_metric=cosine, document_id text,
         +chunk_index integer, +page integer, +content text, +revision text, +model text)""")
     return db
 
@@ -55,7 +63,7 @@ def status(document, revision):
     return dict(count=count, model=MODEL, dimensions=DIM)
 
 
-def index(document, data):
+def index(document, data, *, require_source=False):
     revision = hashlib.sha256(data).hexdigest()
     chunks = json.loads(data)
     if not isinstance(chunks, list) or not 1 <= len(chunks) <= 15000:
@@ -66,7 +74,9 @@ def index(document, data):
         for chunk, vector in zip(batch, embed([c["text"] for c in batch]), strict=True):
             records.append((vector, document, chunk["index"], chunk["page"],
                             chunk["text"], revision, MODEL))
-    with closing(connect()) as db, db:
+    with WRITE_LOCK, closing(connect()) as db, db:
+        if require_source and not (ROOT / document / "content").is_file():
+            raise FileNotFoundError(document)
         db.execute("DELETE FROM vectors WHERE document_id=?", (document,))
         db.executemany("""INSERT INTO vectors
             (embedding, document_id, chunk_index, page, content, revision, model)
@@ -74,7 +84,19 @@ def index(document, data):
     return status(document, revision)
 
 
-def search(query, limit):
+def remove(document):
+    with WRITE_LOCK:
+        stores = [name for _, name in MODELS.values() if (ROOT / name).is_file()]
+        if not stores:
+            return
+        with closing(connect(stores[0])) as db, db:
+            if len(stores) > 1:
+                db.execute("ATTACH DATABASE ? AS secondary", (str(ROOT / stores[1]),))
+                db.execute("DELETE FROM secondary.vectors WHERE document_id=?", (document,))
+            db.execute("DELETE FROM main.vectors WHERE document_id=?", (document,))
+
+
+def search(query, limit, *, hybrid=True, collection=None):
     with closing(connect()) as db:
         # Filter before ranking so stale matches cannot displace valid results.
         db.execute("CREATE TEMP TABLE sources(id TEXT PRIMARY KEY, revision TEXT, name TEXT)")
@@ -83,6 +105,10 @@ def search(query, limit):
             if directory.parent != ROOT or directory.is_symlink() or not (directory / "content").is_file():
                 continue
             try:
+                if collection is not None:
+                    label = directory / "collection"
+                    if (label.read_text(encoding="utf-8") if label.exists() else "") != collection:
+                        continue
                 name = (directory / "name").read_text(encoding="utf-8")
                 digest = hashlib.sha256()
                 with (directory / "chunks.json").open("rb") as source:
@@ -102,5 +128,6 @@ def search(query, limit):
             FROM vectors v JOIN sources s ON s.id=v.document_id AND s.revision=v.revision
             WHERE v.model=?
             ORDER BY score DESC, v.document_id, v.chunk_index LIMIT ?
-        """, (vector, MODEL, limit))
-        return [dict(row) for row in rows]
+        """, (vector, MODEL, -1 if hybrid else limit))
+        candidates = [dict(row) for row in rows]
+        return ranking.hybrid(db, candidates, query, limit) if hybrid else candidates

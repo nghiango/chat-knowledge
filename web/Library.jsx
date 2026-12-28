@@ -1,28 +1,64 @@
 import Chunks from './Chunks.jsx'
+import Collection from './Collection.jsx'
 import React, { useEffect, useState } from 'react'
 
-export default function Library() {
-  const [items, setItems] = useState(null)
+const base = '/api/documents'
+async function call(path, options) {
+  const response = await fetch(base + path, options)
+  if (!response.ok) throw new Error(String(response.status))
+  if (response.status !== 204) return response.json()
+}
+
+export default function Library({ setNames, route }) {
+  const [items, setItems] = useState([])
   const [busy, setBusy] = useState(true)
   const [message, setMessage] = useState('')
+  const [filter, setFilter] = useState(null)
+  const [term, setTerm] = useState('')
+  const [sort, setSort] = useState('Newest')
+  const [selected, select] = useState([])
+  const [jobs, setJobs] = useState({})
+  const [revision, bump] = useState(0)
+  const names = [...new Set(items.map(i => i.collection).filter(Boolean))].sort()
+  const visible = items.filter(i => (filter === null || filter === i.collection) &&
+    i.name.toLowerCase().includes(term.toLowerCase())).sort((a, b) => {
+    if (sort === 'Name') return a.name.localeCompare(b.name)
+    if (sort === 'Largest') return b.size - a.size
+    return b.uploadedAt.localeCompare(a.uploadedAt)
+  })
 
-  async function refresh() {
+  useEffect(() => { setNames(names) }, [items])
+  useEffect(() => {
+    if (route.startsWith('#doc-')) {
+      setFilter(null)
+      setTerm('')
+      requestAnimationFrame(() => document.getElementById(route.slice(1))?.scrollIntoView())
+    }
+  }, [route, items.length])
+
+  async function run(action) {
     setBusy(true)
     setMessage('')
     try {
-      const response = await fetch('/api/documents')
-      if (!response.ok) throw new Error()
-      setItems(await response.json())
-    } catch {
-      setMessage('Could not load documents. Check Spring and refresh the library.')
+      await action()
+    } catch (error) {
+      setMessage(({400: 'Check the filename, extension or collection name.', 413: 'File exceeds 10 MiB.',
+        503: 'Service unavailable. Check Python and retry.'})[error.message] ||
+        'Could not confirm the operation. Refresh the library before retrying.')
     } finally {
       setBusy(false)
     }
   }
 
-  useEffect(() => { refresh() }, [])
+  async function refresh() {
+    setItems(await call(''))
+    select([])
+    setJobs({})
+    bump(v => v + 1)
+  }
+  useEffect(() => { run(refresh) }, [])
 
-  async function upload(event) {
+  function upload(event) {
     event.preventDefault()
     const form = event.currentTarget
     const body = new FormData(form)
@@ -31,42 +67,108 @@ export default function Library() {
       setMessage('Choose a non-empty TXT, MD or PDF file up to 10 MiB.')
       return
     }
-    setBusy(true)
-    setMessage('Uploading…')
-    try {
-      const response = await fetch('/api/documents', { method: 'POST', body })
-      if (!response.ok) {
-        setMessage(response.status === 400 ? 'Check the file name and type.' :
-          response.status === 413 ? 'File exceeds 10 MiB.' : 'Upload failed. Check Spring and storage access.')
-        return
-      }
-      const saved = await response.json()
+    run(async () => {
+      setMessage('Uploading…')
+      const saved = await call('', { method: 'POST', body })
       setItems(current => [saved, ...current])
       form.reset()
-      setMessage('Saved ' + saved.name)
-    } catch {
-      setMessage('Could not confirm upload. Refresh before trying again.')
-    } finally {
-      setBusy(false)
-    }
+      setTerm('')
+      setFilter(null)
+      setMessage(saved.duplicateOf ? 'Same content as ' + saved.duplicateOf + '. Saved a separate copy.' : 'Saved ' + saved.name)
+    })
   }
 
+  function edit(item, key) {
+    const value = window.prompt(key === 'name' ? 'Filename including the original extension' :
+      'Collection name (up to 80 characters). Leave blank to unfile.', item[key])
+    if (value === null || value === item[key]) return
+    run(async () => {
+      const updated = await call('/' + item.id, { method: 'PATCH', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ [key]: value }) })
+      setItems(current => current.map(i => i.id === item.id ? updated : i))
+      setMessage('Updated ' + updated.name)
+    })
+  }
+
+  function remove(item) {
+    if (!window.confirm('Permanently delete “' + item.name + '”, its chunks and all embeddings? Saved chat excerpts will remain.')) return
+    run(async () => {
+      await call('/' + item.id, { method: 'DELETE' })
+      setItems(current => current.filter(i => i.id !== item.id))
+      select(current => current.filter(id => id !== item.id))
+      setMessage('Deleted ' + item.name)
+    })
+  }
+
+  function batch() {
+    const queue = visible.filter(i => selected.includes(i.id))
+    run(async () => {
+      let done = 0
+      const failed = []
+      for (const item of queue) {
+        const path = '/' + item.id + '/chunks'
+        const status = value => setJobs(state => ({ ...state, [item.id]: value }))
+        setMessage('Working on ' + (++done) + ' of ' + queue.length + ' · ' + item.name)
+        try {
+          if (!item.processed) {
+            status('Processing…')
+            await call(path, { method: 'POST' })
+            setItems(current => current.map(i => i.id === item.id ? {...i, processed: true} : i))
+          }
+          status('Indexing…')
+          await call(path + '/index', { method: 'POST' })
+          status('')
+        } catch (error) {
+          failed.push(item.id)
+          status(error.message === '422' ? 'No readable text' : 'Failed · retry this document')
+        }
+      }
+      select(failed)
+      bump(v => v + 1)
+      setMessage((done - failed.length) + ' indexed · ' + failed.length + ' failed')
+    })
+  }
+
+  const count = visible.filter(i => selected.includes(i.id)).length
   return <section>
     <h1>Documents</h1>
     <form onSubmit={upload}>
       <label>PDF, Markdown or text · up to 10 MiB
         <input type="file" name="file" accept=".pdf,.md,.txt" required disabled={busy} />
       </label>
-      <button disabled={busy || !items}>Upload</button>
+      <button disabled={busy}>Upload</button>
     </form>
     <div role="status">{message}</div>
-    <h3>Local library {items && '(' + items.length + ')'}</h3>
-    {items?.length === 0 && <p>No documents yet.</p>}
-    {items?.map(item => <article key={item.id} id={'doc-' + item.id}>
-      <strong>{item.name}</strong>
-      <small>{item.size.toLocaleString()} bytes · {new Date(item.uploadedAt).toLocaleString()}</small>
-      <Chunks item={item} />
-    </article>)}
-    <button disabled={busy} onClick={refresh}>Refresh library</button>
+    <fieldset disabled={busy}>
+      <h3>Library · {visible.length} of {items.length}</h3>
+      <input type="search" aria-label="Filter filenames" placeholder="Filter filenames" value={term}
+        onChange={e => { setTerm(e.target.value); select([]) }} />
+      <Collection label="Filter collection" names={names} value={filter} change={value => { setFilter(value); select([]) }} />
+      <select aria-label="Sort documents" value={sort} onChange={e => setSort(e.target.value)}>
+        <option>Newest</option><option>Name</option><option>Largest</option>
+      </select>
+      <div>
+        <button onClick={() => select(count === visible.length ? [] : visible.map(i => i.id))} disabled={!visible.length}>
+          {count && count === visible.length ? 'Clear selection' : 'Select visible'}
+        </button>
+        <button disabled={!count} onClick={batch}>Process &amp; index ({count})</button>
+        <button onClick={() => run(refresh)}>Refresh library</button>
+      </div>
+      {!visible.length && <p>{items.length ? 'No matching documents.' : 'No documents yet.'}</p>}
+      {visible.map(item => <article key={item.id} id={'doc-' + item.id}>
+        <label><input type="checkbox" checked={selected.includes(item.id)}
+          onChange={e => select(e.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id))} />
+          <strong>{item.name}</strong></label>
+        <small>{item.collection || 'Unfiled'} · {item.size.toLocaleString()} bytes · {new Date(item.uploadedAt).toLocaleString()}</small>
+        <div className="actions">
+          <a download href={base + '/' + item.id + '/download'}>Download</a>
+          <button onClick={() => edit(item, 'name')}>Rename</button>
+          <button onClick={() => edit(item, 'collection')}>Move</button>
+          <button onClick={() => remove(item)}>Delete</button>
+        </div>
+        {jobs[item.id] && <div role="status">{jobs[item.id]}</div>}
+        <Chunks key={revision} item={item} />
+      </article>)}
+    </fieldset>
   </section>
 }

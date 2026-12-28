@@ -18,10 +18,10 @@ class ChatController {
     record Summary(UUID id, String title, long updatedAt) {}
     record Source(String documentId, String filename, int chunkIndex, Integer page, String text, double score) {}
     record Answer(String status, String answer, List<Source> sources) {}
-    record Turn(String query, Answer result) {}
+    record Turn(String query, Answer result, String collection) {}
     record Chat(Summary summary, List<Turn> turns) {}
     record Rename(String title) {}
-    record Message(String query, int expectedTurns) {}
+    record Message(String query, int expectedTurns, String collection) {}
 
     private final Path root;
     private final ObjectMapper mapper;
@@ -91,6 +91,11 @@ class ChatController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     }
 
+    private String excerpt(String value) {
+        int length = Math.min(350, value.codePointCount(0, value.length()));
+        return value.substring(0, value.offsetByCodePoints(0, length));
+    }
+
     @PostMapping("/{id}/messages")
     Chat send(@PathVariable UUID id, @RequestBody Message request) throws IOException, InterruptedException {
         String query = validate(request.query(), 2000);
@@ -98,10 +103,13 @@ class ChatController {
         if (request.expectedTurns() != turns.size()) throw new ResponseStatusException(HttpStatus.CONFLICT);
         var payload = new HashMap<String, Object>();
         payload.put("query", query);
+        String collection = request.collection();
+        if (collection != null) payload.put("collection", collection);
         if (!turns.isEmpty()) {
-            Turn previous = turns.getLast();
-            payload.put("previous", Map.of("query", previous.query(),
-                    "answer", Objects.toString(previous.result().answer(), "")));
+            var recent = turns.subList(Math.max(0, turns.size() - 3), turns.size());
+            payload.put("history", recent.stream().filter(t -> Objects.equals(t.collection(), collection)).map(turn -> Map.of(
+                    "query", excerpt(turn.query()),
+                    "answer", excerpt(Objects.toString(turn.result().answer(), "")))).toList());
         }
         byte[] response = rag.send(rag.request("/ask").timeout(Duration.ofSeconds(195))
                 .header("Content-Type", "application/json")
@@ -115,7 +123,7 @@ class ChatController {
             if (turns.isEmpty() && title.equals("New chat"))
                 title = query.substring(0, query.offsetByCodePoints(0, Math.min(60, query.codePointCount(0, query.length()))));
             var updated = new ArrayList<>(turns);
-            updated.add(new Turn(query, answer));
+            updated.add(new Turn(query, answer, collection));
             return save(id, title, updated);
         }
     }

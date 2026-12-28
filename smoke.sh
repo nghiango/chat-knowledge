@@ -15,7 +15,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 start_api() {
-java -jar api/build/libs/api-0.8.0.jar --server.address=127.0.0.1 &
+java -jar api/build/libs/api-0.10.0.jar --server.address=127.0.0.1 &
 api=$!
 }
 start_api
@@ -58,6 +58,8 @@ chunks="$docs/$id/chunks"
 curl -fsS -X POST "$chunks" > "$work/chunks"
 python3 -c 'import json,sys; assert json.load(open(sys.argv[1])) == [{"index":0,"page":None,"text":"Test document"}]' "$work/chunks"
 upload sample.txt notes.txt 201
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["duplicateOf"]=="notes.txt"' "$work/result"
+
 upload empty.txt empty.txt 400
 upload sample.txt unsupported.exe 400
 upload sample.txt ../escape.txt 400
@@ -65,7 +67,9 @@ upload large.txt large.txt 413
 
 index="$chunks/index"
 check_index() {
-  curl -fsS "$@" "$index" | python3 -c 'import sys,json; assert json.load(sys.stdin)==dict(count=1,model="all-minilm",dimensions=384)'
+  curl -fsS "$@" "$index" | python3 -c 'import os,sys,json
+model = os.getenv("EMBED_MODEL", "all-minilm")
+assert json.load(sys.stdin) == dict(count=1, model=model, dimensions=384 if model=="all-minilm" else 1024)'
 }
 check_index -X POST
 check_index -X POST
@@ -170,12 +174,42 @@ curl -fsS "$chats" | python3 -c 'import sys,json; assert sorted(i["title"] for i
 curl -fsS -X DELETE "$other"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$other")" = 404
 echo "Passed chat restart, isolation, rename, list and deletion"
+curl -fsS "$docs/$bee/download" | cmp "$work/bees.txt" -
+edit_doc() {
+  curl -sS -o "$work/edit" -w '%{http_code}' -X PATCH -H 'Content-Type: application/json' -d "$1" "$docs/$bee"
+}
+test "$(edit_doc '{"name":"../escape.txt"}')" = 400
+test "$(edit_doc '{"name":"fake.pdf"}')" = 400
+test "$(edit_doc '{"name":"renamed.txt"}')" = 200
+test "$(edit_doc '{"collection":"Nature"}')" = 200
+test "$(search_status '{"query":"honeybees","collection":"Nature"}')" = 200
+python3 -c 'import json,sys; hit,=json.load(open(sys.argv[1])); assert hit["filename"]=="renamed.txt"' "$work/hits"
+test "$(search_status '{"query":"honeybees","collection":"Empty"}')" = 200
+test "$(cat "$work/hits")" = '[]'
+test "$(ask_status '{"query":"How do bees help plants?","collection":"Empty"}')" = 200
+grep -q insufficient_evidence "$work/answer"
+scope="$chats/$(new_chat)"
+curl -fsS -H 'Content-Type: application/json' -d '{"query":"How do bees help plants?","collection":"Empty","expectedTurns":0}' "$scope/messages" | grep -q insufficient_evidence
+test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$docs/$bee")" = 204
+test "$(curl -s -o /dev/null -w '%{http_code}' "$docs/$bee/download")" = 404
+rag/.venv/bin/python - "$bee" "$id" <<'CHECK'
+import sys
+sys.path.insert(0, "rag")
+import vectors
+with vectors.connect() as db:
+    ids = [r[0] for r in db.execute("SELECT document_id FROM vectors")]
+    assert sys.argv[1] not in ids and sys.argv[2] in ids, ids
+CHECK
+echo "Passed download, duplicate detection, rename, collection isolation and delete"
 upload sample.txt malformed.pdf 201
 bad=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$work/result")
 test "$(curl -s -X POST -o /dev/null -w '%{http_code}' "$docs/$bad/chunks")" = 422
 kill "$rag"
 wait "$rag" || true
 rag=''
+test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$docs/$id")" = 503
+curl -fsS "$docs/$id/download" | cmp "$work/sample.txt" -
+echo "Passed offline deletion rollback"
 test "$(send_chat '{"query":"offline","expectedTurns":2}')" = 503
 curl -fsS "$chat" | cmp "$work/saved" -
 test "$(ask_status '{"query":"test"}')" = 503

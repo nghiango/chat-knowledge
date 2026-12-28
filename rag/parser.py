@@ -25,14 +25,24 @@ def parse(data, kind):
         text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
         if "\x00" in text:
             raise ValueError("Binary data")
-        for start in range(0, len(text), SIZE - OVERLAP):
-            part = text[start:start + SIZE]
+        start = 0
+        while start < len(text):
+            end = min(start + SIZE, len(text))
+            if end < len(text):
+                # Prefer paragraph and sentence endings in the last 20%.
+                for separator in ("\n\n", "\n", ". ", "? ", "! ", "。", "！", "？", " "):
+                    pos = text.rfind(separator, start + 800, end)
+                    if pos >= 0:
+                        end = pos + len(separator)
+                        break
+            part = text[start:end]
             if part.strip():
                 chunks.append(dict(index=len(chunks), page=page, text=part))
             if len(chunks) > 15000:
                 raise ValueError("Too many chunks")
-            if start + SIZE >= len(text):
+            if end == len(text):
                 break
+            start = end - OVERLAP
     if not chunks:
         raise ValueError("No readable text")
     return chunks

@@ -20,7 +20,7 @@ class SearchTests(unittest.TestCase):
                 (folder / "content").touch()
                 data = json.dumps([dict(index=0, page=3, text=name)]).encode()
                 (folder / "chunks.json").write_bytes(data)
-                embed.return_value = [vectors.sqlite_vec.serialize_float32(values + [0] * 382)]
+                embed.return_value = [vectors.sqlite_vec.serialize_float32(values + [0] * (vectors.DIM - 2))]
                 vectors.index(name, data)
             hits = vectors.search("test", 5)
             self.assertEqual([h["documentId"] for h in hits], ["second", "first"])

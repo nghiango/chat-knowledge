@@ -1,11 +1,13 @@
+import Collection from './Collection.jsx'
 import Answer from './Answer.jsx'
 import React, { useState } from 'react'
 
-export default function Search() {
+export default function Search({ scope, setScope, names }) {
   const [busy, setBusy] = useState(false)
   const [answer, setAnswer] = useState('')
   const [hits, setHits] = useState([])
   const [message, setMessage] = useState('')
+
 
   async function search(event) {
     event.preventDefault()
@@ -21,7 +23,7 @@ export default function Search() {
       const response = await fetch(asking ? '/api/ask' : '/api/search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, topK: Number(form.get('limit')) })
+        body: JSON.stringify({ query, collection: scope, topK: Number(form.get('limit')) })
       })
       if (!response.ok) throw new Error()
       const results = await response.json()
@@ -37,7 +39,7 @@ export default function Search() {
       }
       setHits(results)
       setMessage(results.length
-        ? results.length + ' passages for “' + query + '” · higher cosine scores rank first'
+        ? results.length + ' passages for “' + query + '” · ranked by meaning and keyword matches'
         : 'No indexed passages. Process a document and select Index chunks.')
     } catch {
       setMessage(asking ? 'Answer unavailable. Check Python and Ollama with qwen2.5:1.5b, or try Search.' :
@@ -54,6 +56,7 @@ export default function Search() {
         <input type="search" name="query" maxLength={2000} required disabled={busy}
           placeholder="What are you looking for?" />
       </label>
+      <Collection names={names} value={scope} change={setScope} />
       <label>Max results <input type="number" name="limit" min="1" max="20"
         defaultValue="5" required disabled={busy} /></label>
       <button disabled={busy} value="ask">Ask</button>{' '}

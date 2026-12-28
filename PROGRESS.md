@@ -114,3 +114,36 @@ Next milestone is v0.7, conversation history and inline citations.
 - Browser checks used temporary data and a Markdown fixture. The smoke suite exercised real Ollama generation.
 
 Next planned milestone is v0.9, retrieval quality improvements.
+
+## v0.9 · Retrieval quality
+
+- [x] Plan hybrid search, boundary-aware chunks, multilingual embeddings, follow-up context and a reproducible comparison with cosine search.
+- [x] Add BM25 ranking, exact identifier matching and duplicate suppression for existing indexes.
+- [x] Add optional multilingual indexing, smarter chunk boundaries and longer follow-up context.
+- [x] Evaluate both modes on a labeled local corpus and run regression tests.
+- [x] Update UI labels and document migration and limitations.
+
+### v0.9 verification
+
+- Both embedding configurations passed 14 Python tests and the local end-to-end suite with real Ollama. Gradle tests, packaging and Vite production build passed. The existing Lucide directive warnings remain.
+- On eight temporary documents and ten labeled queries both models improved from 8/10 to 10/10 top-1 accuracy, with mean reciprocal rank rising from 0.90 to 1.00. Exact incident IDs account for both improvements.
+- Tests cover BM25, duplicate suppression, identifier boundaries, paragraph overlap, older conversation context and exclusion of stale sources. The new Reprocess button was build-checked, not browser-tested.
+
+Next planned milestone is v0.10, document management.
+
+## v0.10 · Document management
+
+- [x] Plan backward-compatible single-collection membership and preserve existing duplicate uploads and chat snapshots.
+- [x] Add rename, collection assignment, duplicate detection, download and deletion with both vector stores cleaned.
+- [x] Scope retrieval before ranking in search, Ask and chat.
+- [x] Add filtering, sorting, status and selected-file processing and indexing.
+- [x] Verify with isolated fixtures and document lifecycle behavior.
+
+### v0.10 verification
+
+- Gradle tests and packaging, Vite build and 15 Python tests in each embedding configuration passed.
+- The MiniLM smoke suite passed duplicate detection, byte-for-byte download, rename validation, collection scope for search, Ask and chat, deletion and rollback when Python was offline.
+- A separate SQLite test verified deletion across both vector databases while retaining another document.
+- Browser verification with two isolated files showed two indexed, zero failed. Filtering by filename showed only the matching indexed file.
+
+Next planned milestone is v0.11, streaming and performance.
