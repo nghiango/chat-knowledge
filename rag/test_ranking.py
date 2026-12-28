@@ -8,7 +8,9 @@ import ranking
 def ranked(query, *rows):
     with closing(sqlite3.connect(":memory:")) as db:
         candidates = [dict(text=text, score=score) for text, score in rows]
-        return ranking.hybrid(db, candidates, query, 5)
+        db.execute("CREATE VIRTUAL TABLE passages USING fts5(body)")
+        db.executemany("INSERT INTO passages(body) VALUES (?)", [(r["text"],) for r in candidates])
+        return ranking.hybrid(db, candidates, query, 5, range(1, len(rows)+1))
 
 
 class RankingTests(unittest.TestCase):

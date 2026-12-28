@@ -1,3 +1,4 @@
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -43,6 +44,12 @@ def embed(texts):
         yield sqlite_vec.serialize_float32([value / norm for value in vector])
 
 
+@lru_cache(maxsize=128)
+def query_vector(model, query):
+    vector, = embed([query])
+    return vector
+
+
 def connect(database=DATABASE):
     ROOT.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(ROOT / database)
@@ -52,7 +59,21 @@ def connect(database=DATABASE):
     db.execute(f"""CREATE VIRTUAL TABLE IF NOT EXISTS vectors USING vec0(
         embedding float[{DIM}] distance_metric=cosine, document_id text,
         +chunk_index integer, +page integer, +content text, +revision text, +model text)""")
+    # A single transaction upgrades existing databases, including on concurrent opens.
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='passages'").fetchone():
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='passages'").fetchone():
+                db.execute("CREATE VIRTUAL TABLE passages USING fts5(body, tokenize='unicode61')")
+                db.create_function("normalize_text", 1, ranking.normalize)
+                db.execute("INSERT INTO passages(rowid,body) SELECT rowid,normalize_text(content) FROM vectors")
     return db
+
+
+def clear_document(db, document, schema="main"):
+    db.execute(f"""DELETE FROM {schema}.passages WHERE rowid IN
+                   (SELECT rowid FROM {schema}.vectors WHERE document_id=?)""", (document,))
+    db.execute(f"DELETE FROM {schema}.vectors WHERE document_id=?", (document,))
 
 
 def status(document, revision):
@@ -77,10 +98,13 @@ def index(document, data, *, require_source=False):
     with WRITE_LOCK, closing(connect()) as db, db:
         if require_source and not (ROOT / document / "content").is_file():
             raise FileNotFoundError(document)
-        db.execute("DELETE FROM vectors WHERE document_id=?", (document,))
+        clear_document(db, document)
         db.executemany("""INSERT INTO vectors
             (embedding, document_id, chunk_index, page, content, revision, model)
             VALUES (?, ?, ?, ?, ?, ?, ?)""", records)
+        db.create_function("normalize_text", 1, ranking.normalize)
+        db.execute("""INSERT INTO passages(rowid,body) SELECT rowid,normalize_text(content)
+                      FROM vectors WHERE document_id=?""", (document,))
     return status(document, revision)
 
 
@@ -92,8 +116,11 @@ def remove(document):
         with closing(connect(stores[0])) as db, db:
             if len(stores) > 1:
                 db.execute("ATTACH DATABASE ? AS secondary", (str(ROOT / stores[1]),))
-                db.execute("DELETE FROM secondary.vectors WHERE document_id=?", (document,))
-            db.execute("DELETE FROM main.vectors WHERE document_id=?", (document,))
+                if db.execute("SELECT 1 FROM secondary.sqlite_master WHERE name='passages'").fetchone():
+                    clear_document(db, document, "secondary")
+                else:
+                    db.execute("DELETE FROM secondary.vectors WHERE document_id=?", (document,))
+            clear_document(db, document)
 
 
 def search(query, limit, *, hybrid=True, collection=None):
@@ -119,10 +146,10 @@ def search(query, limit, *, hybrid=True, collection=None):
             db.execute("INSERT INTO sources VALUES (?, ?, ?)", (document, digest.hexdigest(), name))
         if not db.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
             return []
-        vector, = embed([query])
+        vector = query_vector(MODEL, query)
         db.row_factory = sqlite3.Row
         rows = db.execute("""
-            SELECT v.document_id AS documentId, s.name AS filename,
+            SELECT v.rowid AS vectorId, v.document_id AS documentId, s.name AS filename,
                    v.chunk_index AS chunkIndex, v.page, v.content AS text,
                    1 - vec_distance_cosine(v.embedding, ?) AS score
             FROM vectors v JOIN sources s ON s.id=v.document_id AND s.revision=v.revision
@@ -130,4 +157,5 @@ def search(query, limit, *, hybrid=True, collection=None):
             ORDER BY score DESC, v.document_id, v.chunk_index LIMIT ?
         """, (vector, MODEL, -1 if hybrid else limit))
         candidates = [dict(row) for row in rows]
-        return ranking.hybrid(db, candidates, query, limit) if hybrid else candidates
+        ids = [row.pop("vectorId") for row in candidates]
+        return ranking.hybrid(db, candidates, query, limit, ids) if hybrid else candidates

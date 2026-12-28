@@ -147,3 +147,21 @@ Next planned milestone is v0.10, document management.
 - Browser verification with two isolated files showed two indexed, zero failed. Filtering by filename showed only the matching indexed file.
 
 Next planned milestone is v0.11, streaming and performance.
+
+## v0.11 · Streaming and performance
+
+- [x] Plan provisional chat drafts with final evidence validation, a Spring job queue and persistent keyword search.
+- [x] Stream generation and implement cancellation without saving partial turns.
+- [x] Move bulk parsing and indexing into background jobs with live status.
+- [x] Persist FTS5 indexes and cache query embeddings. Measure retrieval latency.
+- [x] Verify streaming, cancellation, job recovery on page reload and regressions. Document limitations.
+
+### v0.11 verification
+
+- All 19 Python tests passed with each embedding configuration. Gradle tests, packaging and the React build passed.
+- MiniLM smoke tests with local Ollama verified cancellation without saving a turn, multiple draft events, one final cited turn, and a mixed batch with an invalid PDF.
+- Browser reload during a two-file job restored live status. Both documents finished (334 and 1 chunks). The Stop control appeared during chat and the finished response cited bees.txt.
+- The ten-query MiniLM fixture measured 17.81 ms median for uncached hybrid retrieval and 3.37 ms for repeated queries. Both ranked 10/10 expected documents first. This is a small local retrieval benchmark, not an end-to-end speed guarantee.
+- The queue survives browser reloads only while Spring stays running. Query cache entries expire by eviction or Python restart.
+
+Next planned milestone is v0.12, infrastructure and deployment.

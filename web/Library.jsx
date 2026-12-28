@@ -53,7 +53,9 @@ export default function Library({ setNames, route }) {
   async function refresh() {
     setItems(await call(''))
     select([])
-    setJobs({})
+    const response = await fetch('/api/jobs')
+    if (!response.ok) throw new Error()
+    setJobs(await response.json())
     bump(v => v + 1)
   }
   useEffect(() => { run(refresh) }, [])
@@ -100,32 +102,51 @@ export default function Library({ setNames, route }) {
     })
   }
 
-  function batch() {
-    const queue = visible.filter(i => selected.includes(i.id))
-    run(async () => {
-      let done = 0
-      const failed = []
-      for (const item of queue) {
-        const path = '/' + item.id + '/chunks'
-        const status = value => setJobs(state => ({ ...state, [item.id]: value }))
-        setMessage('Working on ' + (++done) + ' of ' + queue.length + ' · ' + item.name)
-        try {
-          if (!item.processed) {
-            status('Processing…')
-            await call(path, { method: 'POST' })
-            setItems(current => current.map(i => i.id === item.id ? {...i, processed: true} : i))
-          }
-          status('Indexing…')
-          await call(path + '/index', { method: 'POST' })
-          status('')
-        } catch (error) {
-          failed.push(item.id)
-          status(error.message === '422' ? 'No readable text' : 'Failed · retry this document')
+  const stages = Object.values(jobs)
+  const finished = stages.filter(stage => ['done', 'failed'].includes(stage)).length
+  const running = finished < stages.length
+
+  useEffect(() => {
+    if (!running) return
+    let cancelled = false
+    let timer
+    async function poll() {
+      try {
+        const response = await fetch('/api/jobs')
+        if (!response.ok) throw new Error()
+        const latest = await response.json()
+        if (cancelled) return
+        if (Object.values(latest).every(value => ['done', 'failed'].includes(value))) {
+          const current = await call('')
+          if (cancelled) return
+          setItems(current)
+          select(Object.keys(latest).filter(id => latest[id] === 'failed'))
+          bump(value => value + 1)
+          setJobs(latest)
+          setMessage(Object.keys(latest).length ? '' : 'Server restarted. Check documents before retrying.')
+          return
         }
+        setJobs(latest)
+        setMessage('')
+      } catch {
+        if (!cancelled) setMessage('Progress unavailable. Reconnecting…')
       }
-      select(failed)
-      bump(v => v + 1)
-      setMessage((done - failed.length) + ' indexed · ' + failed.length + ' failed')
+      if (!cancelled) timer = setTimeout(poll, 1000)
+    }
+    poll()
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [running])
+
+  function batch() {
+    const ids = visible.filter(i => selected.includes(i.id)).map(i => i.id)
+    run(async () => {
+      if (ids.length > 100) return setMessage('Select at most 100 documents per batch.')
+      const response = await fetch('/api/jobs', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ids) })
+      if (response.status === 409) return refresh()
+      if (!response.ok) throw new Error(String(response.status))
+      // Poll even when a small batch finishes before the POST returns.
+      setJobs(Object.fromEntries(ids.map(id => [id, 'queued'])))
     })
   }
 
@@ -139,7 +160,11 @@ export default function Library({ setNames, route }) {
       <button disabled={busy}>Upload</button>
     </form>
     <div role="status">{message}</div>
-    <fieldset disabled={busy}>
+    {stages.length > 0 && <div className="job" role="status">
+      <progress value={finished} max={stages.length} /> {finished} of {stages.length} finished
+      {' · '}{stages.filter(stage => stage === 'failed').length} failed
+    </div>}
+    <fieldset disabled={busy || running}>
       <h3>Library · {visible.length} of {items.length}</h3>
       <input type="search" aria-label="Filter filenames" placeholder="Filter filenames" value={term}
         onChange={e => { setTerm(e.target.value); select([]) }} />

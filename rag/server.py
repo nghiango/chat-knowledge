@@ -16,6 +16,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def stream_answer(self, query, limit, history, collection):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.end_headers()
+
+        def publish(event):
+            self.wfile.write((json.dumps(event) + "\n").encode())
+            self.wfile.flush()
+
+        try:
+            publish(dict(type="retrieving"))
+            answer = answers.answer(query, limit, history, collection, publish)
+            publish(dict(type="result", result=answer))
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as error:
+            self.log_error("Stream failed (%s)", type(error).__name__)
+            publish(dict(type="error"))
+
     def do_GET(self):
         match = re.fullmatch(r"/index/([a-f0-9-]{36})/([a-f0-9]{64})", self.path)
         if match:
@@ -44,18 +63,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         match = re.fullmatch(r"/index/([a-f0-9-]{36})", self.path)
-        if not match and self.path not in ("/ask", "/search", "/parse/md", "/parse/txt", "/parse/pdf"):
+        if not match and self.path not in ("/ask/stream", "/ask", "/search", "/parse/md", "/parse/txt", "/parse/pdf"):
             self.send_error(404)
             return
         length = self.headers.get("Content-Length", "")
         if not length.isdecimal() or len(length) > 8 or int(length) > (72 if match else 10) * 1024 * 1024:
             self.send_error(413)
             return
-        if self.path in ("/search", "/ask") and int(length) > 32768:
+        if self.path in ("/search", "/ask", "/ask/stream") and int(length) > 32768:
             self.send_error(413)
             return
         data = self.rfile.read(int(length))
-        if self.path in ("/search", "/ask"):
+        if self.path in ("/search", "/ask", "/ask/stream"):
             try:
                 payload = json.loads(data)
                 query = payload["query"]
@@ -73,6 +92,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError()
             except (KeyError, TypeError, ValueError):
                 self.reply(400, {"error": "Invalid query or topK"})
+                return
+            if self.path == "/ask/stream":
+                self.stream_answer(query.strip(), limit, history, collection)
                 return
             try:
                 if self.path == "/ask":

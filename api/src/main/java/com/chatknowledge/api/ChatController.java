@@ -1,6 +1,9 @@
 package com.chatknowledge.api;
 
-import java.io.IOException;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ConcurrentHashMap;
+import jakarta.servlet.http.HttpServletResponse;
 import java.net.http.HttpRequest;
 import java.nio.file.*;
 import java.time.Duration;
@@ -98,6 +101,11 @@ class ChatController {
 
     @PostMapping("/{id}/messages")
     Chat send(@PathVariable UUID id, @RequestBody Message request) throws IOException, InterruptedException {
+        byte[] response = rag.send(prepare(id, request, "/ask"));
+        return commit(id, request, mapper.readValue(response, Answer.class));
+    }
+
+    private HttpRequest prepare(UUID id, Message request, String endpoint) throws IOException {
         String query = validate(request.query(), 2000);
         List<Turn> turns = read(id).turns();
         if (request.expectedTurns() != turns.size()) throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -111,18 +119,72 @@ class ChatController {
                     "query", excerpt(turn.query()),
                     "answer", excerpt(Objects.toString(turn.result().answer(), "")))).toList());
         }
-        byte[] response = rag.send(rag.request("/ask").timeout(Duration.ofSeconds(195))
+        return rag.request(endpoint).timeout(Duration.ofSeconds(195))
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload))).build());
-        Answer answer = mapper.readValue(response, Answer.class);
+                .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload))).build();
+    }
+
+    private final Map<UUID, InputStream> active = new ConcurrentHashMap<>();
+
+    @DeleteMapping("/{id}/generation")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    synchronized void stop(@PathVariable UUID id) throws IOException {
+        var input = active.remove(id);
+        if (input == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        input.close();
+    }
+
+    private void emit(OutputStream out, Object event) throws IOException {
+        out.write(mapper.writeValueAsBytes(event));
+        out.write('\n');
+        out.flush();
+    }
+
+    @PostMapping(value="/{id}/messages/stream", produces="application/x-ndjson")
+    void stream(@PathVariable UUID id, @RequestBody Message request, HttpServletResponse response)
+            throws IOException, InterruptedException {
+        var upstream = prepare(id, request, "/ask/stream");
+        try (var input = rag.stream(upstream)) {
+            if (active.putIfAbsent(id, input) != null)
+                throw new ResponseStatusException(HttpStatus.CONFLICT);
+            response.setContentType("application/x-ndjson");
+            var out = response.getOutputStream();
+            try {
+                var reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    var event = mapper.readTree(line);
+                    if ("result".equals(event.path("type").asString())) {
+                        var answer = mapper.treeToValue(event.get("result"), Answer.class);
+                        Chat saved;
+                        synchronized (this) {
+                            if (!active.remove(id, input)) return;
+                            saved = commit(id, request, answer);
+                        }
+                        emit(out, Map.of("type", "complete", "chat", saved));
+                        return;
+                    }
+                    emit(out, event);
+                }
+            } catch (IOException | ResponseStatusException failure) {
+                if (active.get(id) == input) emit(out, Map.of("type", "error"));
+            } finally {
+                active.remove(id, input);
+            }
+        }
+    }
+
+    private Chat commit(UUID id, Message request, Answer answer) throws IOException {
+        String query = request.query().strip();
+        String collection = request.collection();
         // Do not hold a lock during model inference or resurrect a deleted chat.
         synchronized (this) {
             Chat current = read(id);
-            if (current.turns().size() != turns.size()) throw new ResponseStatusException(HttpStatus.CONFLICT);
+            if (current.turns().size() != request.expectedTurns()) throw new ResponseStatusException(HttpStatus.CONFLICT);
             String title = current.summary().title();
-            if (turns.isEmpty() && title.equals("New chat"))
+            if (current.turns().isEmpty() && title.equals("New chat"))
                 title = query.substring(0, query.offsetByCodePoints(0, Math.min(60, query.codePointCount(0, query.length()))));
-            var updated = new ArrayList<>(turns);
+            var updated = new ArrayList<>(current.turns());
             updated.add(new Turn(query, answer, collection));
             return save(id, title, updated);
         }

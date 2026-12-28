@@ -1,3 +1,4 @@
+import { streamReply } from './stream.js'
 import Collection from './Collection.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { ArrowUp, BookOpen, FileText, MessageSquare, Moon, PanelLeft, Pencil, Plus,
@@ -44,6 +45,9 @@ export default function Chat() {
   const [list, setList] = useState([])
   const [chat, setChat] = useState(null)
   const [draft, setDraft] = useState('')
+  const [preview, setPreview] = useState('')
+  const [generating, setGenerating] = useState(false)
+  const stopping = useRef(false)
   const [busy, setBusy] = useState('Loading chats…')
   const [error, setError] = useState('')
   const transcript = useRef(null)
@@ -60,7 +64,7 @@ export default function Chat() {
   const input = useRef(null)
   const menu = useRef(null)
   const toggle = useRef(null)
-  const empty = !chat?.turns.length
+  const empty = !chat?.turns.length && !generating
   const showNav = mobile ? drawer : !collapsed
 
   async function check() {
@@ -137,7 +141,7 @@ export default function Chat() {
   useEffect(() => { run('Loading chats…', load) }, [])
   useEffect(() => {
     transcript.current.scrollTop = transcript.current.scrollHeight
-  }, [chat, busy, page])
+  }, [chat, busy, page, preview])
 
   function send(event) {
     event.preventDefault()
@@ -146,10 +150,38 @@ export default function Chat() {
     run('Finding sources and writing a reply…', async () => {
       const active = chat || await request('', 'POST')
       if (!chat) remember(active)
-      remember(await request('/' + active.summary.id + '/messages', 'POST',
-        { query, collection: scope, expectedTurns: active.turns.length }))
-      setDraft('')
+      stopping.current = false
+      try {
+        const next = await streamReply(active.summary.id,
+          { query, collection: scope, expectedTurns: active.turns.length }, event => {
+            setGenerating(true)
+            if (event.type === 'draft') {
+              setPreview(event.text)
+              setBusy('Draft · checking evidence…')
+            } else setBusy(event.type === 'retrieving' ? 'Finding passages…' : 'Generating reply…')
+          })
+        if (!next) {
+          if (stopping.current) return
+          throw new Error('Incomplete response')
+        }
+        remember(next)
+        setDraft('')
+      } finally {
+        setGenerating(false)
+        setPreview('')
+      }
     })
+  }
+
+  async function stop() {
+    if (stopping.current) return
+    stopping.current = true
+    try {
+      await request('/' + id + '/generation', 'DELETE')
+    } catch {
+      stopping.current = false
+      setError('Could not confirm cancellation. Refresh chats to check the saved reply.')
+    }
   }
 
   function rename() {
@@ -226,12 +258,14 @@ export default function Chat() {
         <div className="transcript" ref={transcript} role="log" key={id}>
           {empty && <Welcome />}
           {chat?.turns.map((turn, i) => <Turn turn={turn} key={i} />)}
+          {generating && <div className="question">{draft}</div>}
+          {preview && <div className="reply draft">{preview}</div>}
           {busy && <div role="status">{busy}</div>}
         </div>
         <div className="composer">
           <form onSubmit={send}>
             <textarea ref={input} aria-label="Message" placeholder={empty ? 'Ask about your documents…' : 'Ask a follow-up…'}
-              rows="2" maxLength={2000} value={draft} disabled={!!busy} onChange={e => setDraft(e.target.value)}
+              rows="2" maxLength={2000} value={generating ? '' : draft} disabled={!!busy} onChange={e => setDraft(e.target.value)}
               onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault()
@@ -241,7 +275,8 @@ export default function Chat() {
             <div className="tools">
               <a href="#documents" title="Open library" aria-label="Library"><FileText /></a>
               <Collection names={names} value={scope} change={setScope} />
-              <button className="primary" aria-label="Send" disabled={!!busy || !draft.trim()}><ArrowUp /></button>
+              {generating ? <button type="button" className="primary stop" onClick={stop}>Stop</button> :
+                <button className="primary" aria-label="Send" disabled={!!busy || !draft.trim()}><ArrowUp /></button>}
             </div>
           </form>
           {empty ? <div className="shortcuts">

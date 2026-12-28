@@ -24,6 +24,13 @@ class RagClient {
         return HttpRequest.newBuilder(URI.create(ragUrl + path));
     }
 
+    java.io.InputStream stream(HttpRequest request) throws IOException, InterruptedException {
+        var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        if (response.statusCode() == 200) return response.body();
+        response.body().close();
+        throw new ResponseStatusException(HttpStatus.valueOf(response.statusCode()));
+    }
+
     byte[] send(HttpRequest request) throws InterruptedException {
         HttpResponse<byte[]> response;
         try {

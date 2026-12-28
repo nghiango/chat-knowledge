@@ -1,0 +1,51 @@
+"""Integration checks invoked by smoke.sh against its temporary library."""
+import json
+import sys
+import time
+from urllib.request import Request, urlopen
+
+BASE = "http://127.0.0.1:5173/api"
+
+
+def request(path, payload=None, method=None):
+    body = json.dumps(payload).encode() if payload is not None else None
+    return urlopen(Request(BASE + path, data=body, method=method,
+                           headers={"Content-Type": "application/json"}), timeout=200)
+
+
+def check():
+    with request("/chats", method="POST") as response:
+        chat = "/chats/" + json.load(response)["summary"]["id"]
+    query = dict(query="How do honeybees help plants produce seeds?", expectedTurns=0)
+    with request(chat + "/messages/stream", query) as stream:
+        assert json.loads(stream.readline())["type"] == "retrieving"
+        with request(chat + "/generation", method="DELETE") as stopped:
+            assert stopped.status == 204
+        assert not any(json.loads(line)["type"] == "complete" for line in stream)
+    with request(chat) as response:
+        assert not json.load(response)["turns"]
+    with request(chat + "/messages/stream", query) as stream:
+        events = [json.loads(line) for line in stream]
+    assert sum(e["type"] == "draft" for e in events) > 1, events
+    assert events[-1]["type"] == "complete"
+    with request(chat) as response:
+        saved = json.load(response)
+        assert saved == events[-1]["chat"]
+        turn, = saved["turns"]
+        assert turn["result"]["sources"] and "pollen" in turn["result"]["answer"].lower()
+    print("Passed stream cancellation, drafts and final cited save")
+    good, bad = sys.argv[1:]
+    with request("/jobs", [good, bad]) as response:
+        assert response.status == 202
+    for _ in range(120):
+        with request("/jobs") as response:
+            states = json.load(response)
+        if states == {good: "done", bad: "failed"}:
+            print("Passed background batch and isolated failure")
+            return
+        time.sleep(.25)
+    raise AssertionError(states)
+
+
+if __name__ == "__main__":
+    check()

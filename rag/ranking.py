@@ -24,19 +24,16 @@ def matches_id(query, text):
     return bool(codes) and set(codes).issubset(identifiers(text))
 
 
-def hybrid(db, rows, query, limit):
-    # The temporary index contains only verified, current revisions. Existing
-    # vector databases require no conversion or persistent schema changes.
+def hybrid(db, rows, query, limit, ids):
     words = terms(query)
     ranks = {}
     if words:
-        db.execute("CREATE VIRTUAL TABLE temp.passages USING fts5(body, tokenize='unicode61')")
-        db.executemany("INSERT INTO passages(rowid,body) VALUES (?,?)",
-                       ((i, normalize(row["text"])) for i, row in enumerate(rows, 1)))
+        eligible = {rowid: pos for pos, rowid in enumerate(ids, 1)}
         expression = " OR ".join(f'"{word}"' for word in words)
         matches = db.execute("""SELECT rowid FROM passages WHERE passages MATCH ?
                                 ORDER BY bm25(passages), rowid""", (expression,))
-        ranks = {row[0]: rank for rank, row in enumerate(matches, 1)}
+        positions = (eligible[row[0]] for row in matches if row[0] in eligible)
+        ranks = {pos: rank for rank, pos in enumerate(positions, 1)}
 
     codes = set(identifiers(query))
 

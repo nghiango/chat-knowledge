@@ -1,6 +1,8 @@
 """Offline retrieval comparison using temporary documents and local Ollama."""
 import json
 import tempfile
+from time import perf_counter
+from statistics import median
 from pathlib import Path
 from unittest.mock import patch
 
@@ -39,12 +41,17 @@ def evaluate():
         data = json.dumps([dict(index=0, page=None, text=text)]).encode()
         (folder / "chunks.json").write_bytes(data)
         vectors.index(key, data)
-    for mode in (False, True):
+    for mode, label in [(False, "cosine"), (True, "hybrid"), (True, "hybrid repeated")]:
+        if label != "hybrid repeated":
+            vectors.query_vector.cache_clear()
+        times = []
         ranks = []
         for query, target in CASES:
+            start = perf_counter()
             hits = vectors.search(query, len(DOCUMENTS), hybrid=mode)
+            times.append((perf_counter() - start) * 1000)
             ranks.append([hit["documentId"] for hit in hits].index(target) + 1)
-        print(vectors.MODEL, "hybrid" if mode else "cosine", "ranks", ranks,
+        print(vectors.MODEL, label, "median ms", round(median(times), 2), "ranks", ranks,
               "top1", ranks.count(1), "of", len(ranks),
               "MRR", round(sum(1 / r for r in ranks) / len(ranks), 3))
 

@@ -1,5 +1,49 @@
 # Chat Knowledge
 
+## v0.11 · Streaming and background work
+
+Restart the three services with the usual commands below. No new models or packages
+are required. Each embedding database builds a persistent SQLite FTS5 keyword index
+on first access. That first open can take longer and requires additional disk space.
+Index replacement and deletion update the associated keyword rows transactionally.
+
+### Chat
+
+The composer shows progress and provisional text from local Ollama. Drafts have
+not passed evidence checks. Only a final answer with matching evidence or an
+insufficient-evidence result is saved. **Stop** cancels an active stream and keeps
+the question available for editing. Cancellation cannot undo a completed turn.
+Backend inference may continue briefly until the next write detects the closed stream.
+The single-question Search view and the original non-streaming endpoints still work.
+
+| Endpoint | Behavior |
+| --- | --- |
+| POST /api/chats/{id}/messages/stream | Same body as messages. Returns newline-delimited JSON events for retrieving, generating, draft, complete or error |
+| DELETE /api/chats/{id}/generation | Stop the active stream for that chat. Returns 204 or 404 if already inactive |
+| POST /api/jobs | Submit a JSON array of 1–100 document UUIDs. Returns 202 or 409 if another batch is running |
+| GET /api/jobs | Read the latest batch as a document ID to stage mapping |
+
+Each draft contains the full provisional text so far. A complete event contains
+the saved chat. If the connection drops, refresh chats to check the last saved turn.
+
+### Background batches
+
+Select files in Documents and choose **Process & index**. Spring runs one batch
+at a time, sequentially, even if the tab closes. The UI polls every second during
+a batch and shows queued, processing, indexing, done or failed per file. A failure
+does not block other files. The progress bar counts finished files, including failures.
+Jobs and status are held in Spring memory. Restarting Spring clears the queue.
+Completed chunks and indexes remain on disk. Check status before resubmitting
+interrupted files. Individual processing and reindex controls remain synchronous.
+
+### Retrieval timing
+
+Python keeps up to 128 recent query strings and embeddings in process memory.
+Restart Python to clear them. Searches still check document revisions and scope
+and rank current passages on each request. Run `rag/.venv/bin/python rag/evaluate.py`
+to compare retrieval with empty and warm query caches. This measures retrieval,
+excluding chat generation and browser or Spring overhead.
+
 ## v0.10 · Document management
 
 Existing documents start **Unfiled**. No migration is needed. Spring and Python
@@ -11,8 +55,8 @@ bytes shows a duplicate notice and preserves both copies with separate IDs.
   collection name (up to 80 characters). Enter a new name to create a collection or
   clear the field to unfile. Empty collections disappear from the library.
 - Use **Select visible** or individual checkboxes, then **Process & index**.
-  The browser processes missing chunks and indexes each selected document in sequence
-  using the active model. Keep the tab open. Failed items stay selected for retry.
+  Spring processes missing chunks and indexes each selected document in sequence
+  using the active model. The browser reconnects to the batch on reload.
 - Choose a collection in chat or Search to restrict retrieval before ranking.
   Each chat turn records its scope. Reopening a chat restores its latest scope.
   Only recent turns with matching scope are included for follow-ups. Collections
@@ -43,8 +87,8 @@ and SQLite extension loading. No extra Python packages are needed.
   (such as INC-4821) take priority. The API's score remains raw cosine similarity.
 - Text duplicates after Unicode normalization, case folding and whitespace
   normalization share one result. The highest-ranked copy supplies the citation.
-- The service scans current vectors and builds an in-memory candidate list and
-  temporary keyword index per query. This favors small local collections.
+- The service scans current vectors and ranks an in-memory candidate list using
+  the persistent keyword index. This favors small local collections.
 - New chunks prefer paragraph, line, sentence and word endings within the last
   200 characters of a 1,000-character window. To apply this to existing files,
   choose **Reprocess** in Documents, then **Index chunks** if the revision changed.
@@ -213,7 +257,7 @@ the current revision. Reindex after changing chunks to replace stale rows.
 The encoder pools non-overlapping 200-character windows by summing and normalizing
 their vectors. This is an initial English-oriented model and chunking strategy.
 
-Indexing is synchronous. Spring times out after five minutes and Python may
+Individual indexing is synchronous. Spring times out after five minutes and Python may
 finish later. Reload to confirm status before retrying. Keep the local database
 private since it includes document text. Search uses the same local model.
 
@@ -306,7 +350,7 @@ Stop each process with Ctrl+C.
 
 Spring accepts a different Python base URL via `RAG_URL`. When Python is unavailable, Spring returns 503 with `{"api":"up","python":"down"}`. When Spring is unreachable, the UI shows Python as **Unknown**.
 
-## Verify v0.10
+## Verify v0.11
 
 With both models installed, Ollama running and all three project services stopped and the default ports free, run from the repository root.
 

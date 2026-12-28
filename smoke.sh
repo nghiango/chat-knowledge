@@ -15,7 +15,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 start_api() {
-java -jar api/build/libs/api-0.10.0.jar --server.address=127.0.0.1 &
+java -jar api/build/libs/api-0.11.0.jar --server.address=127.0.0.1 &
 api=$!
 }
 start_api
@@ -174,6 +174,9 @@ curl -fsS "$chats" | python3 -c 'import sys,json; assert sorted(i["title"] for i
 curl -fsS -X DELETE "$other"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$other")" = 404
 echo "Passed chat restart, isolation, rename, list and deletion"
+upload sample.txt malformed.pdf 201
+bad=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$work/result")
+python3 rag/check_stream.py "$bee" "$bad"
 curl -fsS "$docs/$bee/download" | cmp "$work/bees.txt" -
 edit_doc() {
   curl -sS -o "$work/edit" -w '%{http_code}' -X PATCH -H 'Content-Type: application/json' -d "$1" "$docs/$bee"
@@ -201,8 +204,6 @@ with vectors.connect() as db:
     assert sys.argv[1] not in ids and sys.argv[2] in ids, ids
 CHECK
 echo "Passed download, duplicate detection, rename, collection isolation and delete"
-upload sample.txt malformed.pdf 201
-bad=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$work/result")
 test "$(curl -s -X POST -o /dev/null -w '%{http_code}' "$docs/$bad/chunks")" = 422
 kill "$rag"
 wait "$rag" || true
