@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import re
 import vectors
 import answers
+import agent
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from parser import parse
@@ -34,7 +35,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def stream_answer(self, query, limit, history, collection):
+    def stream_answer(self, query, limit, history, collection, engine):
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
         self.end_headers()
@@ -45,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             publish(dict(type="retrieving"))
-            answer = answers.answer(query, limit, history, collection, publish)
+            answer = engine.answer(query, limit, history, collection, publish)
             publish(dict(type="result", result=answer))
         except (BrokenPipeError, ConnectionResetError):
             return
@@ -98,6 +99,10 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 payload = json.loads(data)
                 query = payload["query"]
+                mode = payload.get("mode", "classic")
+                if mode not in ("classic", "agentic"):
+                    raise ValueError("Unknown retrieval mode")
+                engine = agent if mode == "agentic" else answers
                 collection = payload.get("collection")
                 if collection is not None and (not isinstance(collection, str) or len(collection) > 80):
                     raise ValueError()
@@ -111,16 +116,16 @@ class Handler(BaseHTTPRequestHandler):
                         or type(limit) is not int or not 1 <= limit <= 20):
                     raise ValueError()
             except (KeyError, TypeError, ValueError):
-                self.reply(400, {"error": "Invalid query or topK"})
+                self.reply(400, {"error": "Invalid query, mode or topK"})
                 return
             if self.path == "/ask/stream":
-                self.stream_answer(query.strip(), limit, history, collection)
+                self.stream_answer(query.strip(), limit, history, collection, engine)
                 return
             try:
                 if self.path == "/ask":
-                    results = answers.answer(query.strip(), limit, history, collection)
+                    results = engine.answer(query.strip(), limit, history, collection)
                 else:
-                    results = vectors.search(query.strip(), limit, collection=collection)
+                    results = vectors.search(query.strip(), limit, collection=collection, diagnostics=payload.get("diagnostics") is True)
             except Exception as error:
                 self.log_error("Search failed (%s)", type(error).__name__)
                 self.reply(503, {"error": "Search unavailable"})

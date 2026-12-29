@@ -1,3 +1,7 @@
+import { BatchProgress } from './Progress.jsx'
+import { batchProgress } from './progress.js'
+import { displayPath, batchTargets, queueImported } from './folder.js'
+import FolderImport from './FolderImport.jsx'
 import Chunks from './Chunks.jsx'
 import Collection from './Collection.jsx'
 import React, { useEffect, useState } from 'react'
@@ -13,6 +17,7 @@ export default function Library({ setNames, route }) {
   const [items, setItems] = useState([])
   const [busy, setBusy] = useState(true)
   const [message, setMessage] = useState('')
+  const [importSummary, setImportSummary] = useState('')
   const [filter, setFilter] = useState(null)
   const [term, setTerm] = useState('')
   const [sort, setSort] = useState('Newest')
@@ -21,8 +26,8 @@ export default function Library({ setNames, route }) {
   const [revision, bump] = useState(0)
   const names = [...new Set(items.map(i => i.collection).filter(Boolean))].sort()
   const visible = items.filter(i => (filter === null || filter === i.collection) &&
-    i.name.toLowerCase().includes(term.toLowerCase())).sort((a, b) => {
-    if (sort === 'Name') return a.name.localeCompare(b.name)
+    displayPath(i).toLowerCase().includes(term.toLowerCase())).sort((a, b) => {
+    if (sort === 'Name') return displayPath(a).localeCompare(displayPath(b))
     if (sort === 'Largest') return b.size - a.size
     return b.uploadedAt.localeCompare(a.uploadedAt)
   })
@@ -62,6 +67,7 @@ export default function Library({ setNames, route }) {
 
   function upload(event) {
     event.preventDefault()
+    const autoIndex = event.nativeEvent.submitter?.value !== 'only'
     const form = event.currentTarget
     const body = new FormData(form)
     const file = body.get('file')
@@ -77,6 +83,7 @@ export default function Library({ setNames, route }) {
       setTerm('')
       setFilter(null)
       setMessage(saved.duplicateOf ? 'Same content as ' + saved.duplicateOf + '. Saved a separate copy.' : 'Saved ' + saved.name)
+      await queueImported([saved], autoIndex, batch)
     })
   }
 
@@ -93,7 +100,7 @@ export default function Library({ setNames, route }) {
   }
 
   function remove(item) {
-    if (!window.confirm('Permanently delete “' + item.name + '”, its chunks and all embeddings? Saved chat excerpts will remain.')) return
+    if (!window.confirm('Permanently delete “' + displayPath(item) + '”, its chunks and all embeddings? Saved chat excerpts will remain.')) return
     run(async () => {
       await call('/' + item.id, { method: 'DELETE' })
       setItems(current => current.filter(i => i.id !== item.id))
@@ -102,9 +109,9 @@ export default function Library({ setNames, route }) {
     })
   }
 
-  const stages = Object.values(jobs)
-  const finished = stages.filter(stage => ['done', 'failed'].includes(stage)).length
-  const running = finished < stages.length
+  const [starting, setStarting] = useState(false)
+  const status = batchProgress(jobs)
+  const { running } = status
 
   useEffect(() => {
     if (!running) return
@@ -137,36 +144,55 @@ export default function Library({ setNames, route }) {
     return () => { cancelled = true; clearTimeout(timer) }
   }, [running])
 
-  function batch() {
-    const ids = visible.filter(i => selected.includes(i.id)).map(i => i.id)
-    run(async () => {
-      if (ids.length > 100) return setMessage('Select at most 100 documents per batch.')
+  async function batch(ids) {
+    if (ids.length > 5000) return setMessage('Select up to 5,000 documents per batch.')
+    setStarting(true)
+    try {
       const response = await fetch('/api/jobs', { method: 'POST',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ids) })
-      if (response.status === 409) return refresh()
+      if (response.status === 409) {
+        await refresh()
+        return setMessage('Another batch is active. Run Process & index after it finishes.')
+      }
       if (!response.ok) throw new Error(String(response.status))
-      // Poll even when a small batch finishes before the POST returns.
       setJobs(Object.fromEntries(ids.map(id => [id, 'queued'])))
-    })
+    } catch {
+      setMessage('Could not confirm indexing. Your files are saved. Refresh the library before retrying.')
+    } finally {
+      setStarting(false)
+    }
   }
 
-  const count = visible.filter(i => selected.includes(i.id)).length
+  const selectedIds = new Set(selected)
+  const targets = batchTargets(visible, selectedIds)
+  const count = targets.count
   return <section>
     <h1>Documents</h1>
     <form onSubmit={upload}>
       <label>PDF, Markdown or text · up to 10 MiB
         <input type="file" name="file" accept=".pdf,.md,.txt" required disabled={busy} />
       </label>
-      <button disabled={busy}>Upload</button>
+      <button disabled={busy || running}>Upload &amp; index</button>{' '}
+      <button disabled={busy} value="only">Upload only</button>
     </form>
+    <FolderImport disabled={busy || running} run={run}
+      upload={body => call('', { method: 'POST', body })}
+      complete={async (saved, failed, skipped, autoIndex) => {
+        if (saved.length) {
+          setJobs({})
+          setItems(current => [...saved, ...current])
+          setTerm('')
+          setFilter(saved[0].collection)
+          select(saved.map(item => item.id))
+        }
+        setImportSummary('Imported ' + saved.length + ' · Upload failures ' + failed + ' · Skipped ' + skipped)
+        await queueImported(saved, autoIndex, batch)
+      }} />
+    {importSummary && <small>{importSummary}</small>}
     <div role="status">{message}</div>
-    {stages.length > 0 && <div className="job" role="status">
-      <progress value={finished} max={stages.length} /> {finished} of {stages.length} finished
-      {' · '}{stages.filter(stage => stage === 'failed').length} failed
-    </div>}
     <fieldset disabled={busy || running}>
       <h3>Library · {visible.length} of {items.length}</h3>
-      <input type="search" aria-label="Filter filenames" placeholder="Filter filenames" value={term}
+      <input type="search" aria-label="Filter filenames or folders" placeholder="Filter filenames or folders" value={term}
         onChange={e => { setTerm(e.target.value); select([]) }} />
       <Collection label="Filter collection" names={names} value={filter} change={value => { setFilter(value); select([]) }} />
       <select aria-label="Sort documents" value={sort} onChange={e => setSort(e.target.value)}>
@@ -176,14 +202,20 @@ export default function Library({ setNames, route }) {
         <button onClick={() => select(count === visible.length ? [] : visible.map(i => i.id))} disabled={!visible.length}>
           {count && count === visible.length ? 'Clear selection' : 'Select visible'}
         </button>
-        <button disabled={!count} onClick={batch}>Process &amp; index ({count})</button>
+        <button className="primary" disabled={!visible.length} onClick={() => run(() => batch(targets.all))}>
+          Chunk &amp; index all visible ({visible.length})
+        </button>
+        {count > 0 && <button onClick={() => run(() => batch(targets.selected))}>
+          Chunk &amp; index selected ({count})
+        </button>}
         <button onClick={() => run(refresh)}>Refresh library</button>
       </div>
       {!visible.length && <p>{items.length ? 'No matching documents.' : 'No documents yet.'}</p>}
+      <BatchProgress status={status} items={items} starting={starting} />
       {visible.map(item => <article key={item.id} id={'doc-' + item.id}>
-        <label><input type="checkbox" checked={selected.includes(item.id)}
+        <label><input type="checkbox" checked={selectedIds.has(item.id)}
           onChange={e => select(e.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id))} />
-          <strong>{item.name}</strong></label>
+          <strong className="document-path">{displayPath(item)}</strong></label>
         <small>{item.collection || 'Unfiled'} · {item.size.toLocaleString()} bytes · {new Date(item.uploadedAt).toLocaleString()}</small>
         <div className="actions">
           <a download href={base + '/' + item.id + '/download'}>Download</a>
@@ -192,7 +224,7 @@ export default function Library({ setNames, route }) {
           <button onClick={() => remove(item)}>Delete</button>
         </div>
         {jobs[item.id] && <div role="status">{jobs[item.id]}</div>}
-        <Chunks key={revision} item={item} />
+        <Chunks key={revision} item={item} processAndIndex={() => run(() => batch([item.id]))} />
       </article>)}
     </fieldset>
   </section>

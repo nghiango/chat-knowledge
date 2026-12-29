@@ -1,6 +1,6 @@
 # Chat Knowledge
 
-## v1.0.0 · Docker Desktop quick start
+## v1.4.0 · Docker Desktop quick start
 
 Chat Knowledge is a single-user local RAG workspace. See the [release notes](RELEASE_NOTES.md)
 for upgrade, recovery and validation details. Keep services on loopback.
@@ -40,6 +40,101 @@ Nginx forwards /api traffic without response buffering. Spring and Python share
 /data/documents in the named knowledge volume. Both run as UID 10001. Compose uses
 a separate library from the native ~/.chat-knowledge directory. Existing native
 documents and chats are left untouched. Do not run two writers against the same SQLite files.
+
+### Agentic chat
+
+The chat composer defaults to **Agentic**. Switch to **Classic** for the previous
+single-search workflow. This preference is stored in the browser and applies
+to Ask on the Search page. Regular passage searches are unchanged.
+
+The agent searches only the selected collection. It can answer direct questions
+from matched source sentences, compare two terms with separate searches, or
+ask the local chat model for a more focused query. For harder questions it
+combines excerpts, drafts an answer and asks the same model to check whether
+the cited evidence supports the answer and covers the question. The reviewer
+can request another search. The service checks passage references and numbers
+before returning a synthesized answer. A model can still approve a mistake,
+especially with ambiguous terminology. Review the cited passages.
+
+Each turn allows at most three searches. Repeated searches or missing evidence
+can end the loop early. Agentic turns stream progress updates and show the
+search count after completion. Only a final result is saved. This mode can
+take longer because it can make multiple calls to Ollama. It uses your existing
+models and indexes. No external browsing or command execution is available to
+the agent. Existing optional reranker settings still apply.
+
+API clients can send `"mode":"agentic"` or `"mode":"classic"` to
+`POST /api/ask` or either chat message endpoint. Omitted mode uses Classic
+for compatibility. Agentic results add `mode` and `searches`. Streaming emits
+`agent` events with `stage` and `searches` before the final chat.
+
+Run `make evaluate-agent` against a running Compose Java study library to test
+two supported and two unsupported fixture questions, the 13 existing study checks,
+and four comparison or mechanism questions. The fixtures use local inference.
+The checks look for expected phrases and citations, and cannot measure full
+factual accuracy. They do not create saved chats.
+
+### v1.3 Markdown sections and citations
+
+New Markdown imports track the heading hierarchy and use it when embedding
+and keyword-indexing each chunk. A short question and answer can stay together.
+Headings beginning with one to six hashes, fenced code, and explicit Q: or
+Question: labels are recognized. This parser handles common Markdown patterns.
+Setext headings and more complex nested markup may not be recognized.
+
+New search results and chat citations show the section path when available.
+For longer questions, retrieval can include up to 400 characters from one
+neighboring chunk on either side within the chosen section. A chunk range in
+the citation indicates that expansion. The cosine score belongs to the original
+matching chunk. Comparisons can cite two adjacent conditional rules verbatim
+when their labels match the question.
+
+Existing Markdown indexes work immediately. The app reconstructs section
+labels and adjacent context from the stored text during retrieval. Old saved
+chats keep their original citations. New chunk boundaries and heading-aware
+embeddings apply on import or explicit reprocessing and indexing. There is
+no automatic bulk rewrite of your original files, chunks or vectors.
+
+### Retrieval and answer checks
+
+Choose **Search** to see round-trip time, unique document count and highest
+cosine similarity for the current results. Timing includes the browser request.
+Cosine similarity measures vector proximity and does not establish answer accuracy.
+
+Expand **Why this ranked** on a result to see its semantic and keyword ranks,
+navigation penalty and evidence eligibility. API clients can request these
+fields with `"diagnostics": true` in a search request. Eligibility describes the
+passage before answer generation. Only the first five results are considered
+by Classic Ask, and a qualifying passage need not appear in the final citations.
+
+Hybrid search adds up to 0.15 for shared adjacent Japanese or Chinese characters.
+It collapses contained passages when the shorter one has at least 100 normalized
+characters, covers at least 90% of the longer one and has matching digit sequences.
+The higher-ranked passage wins, so a short extra prefix or suffix can be lost.
+
+For optional cross-encoder reranking, set `RERANK_URL` to a trusted local
+Jina-compatible rerank endpoint reachable by Python and set `RERANK_MODEL`
+to its served model. Restart with `make`. No reranker is installed or enabled
+by default. The endpoint receives the query (including any follow-up context)
+and up to 20 passages. It must return a results array with one zero-based
+index and numeric relevance_score per passage. A timeout or invalid response
+keeps hybrid order. Exact identifier matches retain priority.
+
+Run `make evaluate-technical` against a running Compose library containing
+Java study material. It checks 11 fixed questions for expected words and
+phrases in retrieval results and cited answers, plus two explanation questions
+that require section citations and matching concepts. The command exits nonzero for
+missing markers and saves no chat history. For a specific collection use
+`docker compose exec -T rag python evaluate_technical.py --collection docs`.
+These checks depend on your library and cannot establish factual accuracy.
+
+With the native Python environment installed and Ollama running, use
+`make evaluate` or `make evaluate EMBED_MODEL=qwen3-embedding:0.6b`.
+These commands run retrieval against temporary data and check four chat
+responses against a fixed library passage. Two questions require abstention.
+The answer validator rejects numeric tokens absent from cited passages.
+It can reject equivalent formats and cannot verify that a number refers
+to the right fact. Always review the cited text.
 
 ### Configuration
 
@@ -139,20 +234,59 @@ The single-question Search view and the original non-streaming endpoints still w
 
 | Endpoint | Behavior |
 | --- | --- |
-| POST /api/chats/{id}/messages/stream | Same body as messages. Returns newline-delimited JSON events for retrieving, generating, draft, complete or error |
+| POST /api/chats/{id}/messages/stream | Same body as messages. Returns newline-delimited JSON events for retrieving, agent, generating, draft, complete or error |
 | DELETE /api/chats/{id}/generation | Stop the active stream for that chat. Returns 204 or 404 if already inactive |
-| POST /api/jobs | Submit a JSON array of 1–100 document UUIDs. Returns 202 or 409 if another batch is running |
+| POST /api/jobs | Submit a JSON array of 1–5,000 document UUIDs. Returns 202 or 409 if another batch is running |
 | GET /api/jobs | Read the latest batch as a document ID to stage mapping |
 
 Each draft contains the full provisional text so far. A complete event contains
 the saved chat. If the connection drops, refresh chats to check the last saved turn.
 
+### Import a folder
+
+1. Open **Documents → Import folder** and choose a local directory in a browser
+   that supports folder selection. Nested files appear with their relative paths.
+2. Review the list and uncheck any private files. The picker skips dot-prefixed
+   files and directories, unsupported formats, empty files and files over 10 MiB.
+   PDF, TXT and Markdown files are eligible. Spring validates each upload.
+3. Edit the collection name if needed. It defaults to the folder name, up to
+   80 characters. Choose **Import, chunk & index**. Keep Documents open until uploads
+   finish and the background batch starts. Only successfully imported files
+   enter the queue. Failed uploads remain in the picker for retry.
+4. Wait for the progress bar to finish. Choose the collection in chat to
+   limit answers to that collection. **Import only** defers indexing.
+   For one file, use **Upload & index** or **Upload only**.
+
+Imports are one-time copies. For example, selecting `Knowledge` with
+`Work/notes.txt` and `Home/notes.txt` inside creates two documents in the
+Knowledge collection. Filter Documents by `Work/` to find the first one.
+Search results and new chat citations also show the relative path. Chat scope
+still applies to the whole collection. Moving a document between collections
+keeps its original subfolder label. Downloads use the current filename.
+
+The browser sends the subfolder label without the selected root or absolute
+path. The upload API accepts optional multipart `collection` and `relativeFolder`
+fields alongside `file`. Use slash-separated subfolders up to 1,024 characters.
+Spring stores the label as metadata. Old imports and saved citations without
+folder metadata retain their filenames. Reimporting creates additional copies.
+Existing collections with the same name are shared.
+
 ### Background batches
 
-Select files in Documents and choose **Process & index**. Spring runs one batch
+For existing files, filter Documents by collection or path and choose
+**Chunk & index all visible**. This includes every matching document, even
+if some checkboxes are selected. Clear the path filter to include the entire
+collection. To narrow the batch, use **Chunk & index selected**. Failed jobs are preselected for retry.
+Batches accept up to 5,000 files. The worker reuses existing chunks and checks
+the current model and chunk revision before embedding. Use **Reindex** on an
+individual file to force a rebuild. Spring runs one batch
 at a time, sequentially, even if the tab closes. The UI polls every second during
 a batch and shows queued, processing, indexing, done or failed per file. A failure
-does not block other files. The progress bar counts finished files, including failures.
+does not block other files. The progress bar stays visible while scrolling through the batch and shows
+the active file. Processing and indexing each count for half of a file. Entering
+indexing credits processing even when existing chunks are reused. Failed files
+count as finished and appear separately. The percentage measures batch progress,
+not time remaining. Folder uploads have a separate file-count progress bar.
 Spring saves job status in `jobs.json` and requeues unfinished jobs on startup.
 Interrupted processing may run again. Check job status before resubmitting. Individual processing and reindex controls remain synchronous.
 
@@ -202,15 +336,16 @@ Existing MiniLM indexes work immediately. Search, Ask and chat combine cosine
 similarity with SQLite FTS5 keyword ranking. Use a Python build supporting FTS5
 and SQLite extension loading. No extra Python packages are needed.
 
-- The hybrid rank adds 0.20 divided by the one-based BM25 rank to the cosine
-  score for keyword hits. Exact matches for all mixed letter-and-digit identifiers
+- The current hybrid rank merges the top 30 cosine and top 30 BM25 results
+  using weighted reciprocal ranks with a cosine contribution. Exact identifiers
+  and direct explanations can enter from deeper matches. Heading matches get
+  a bonus, while link lists and source include blocks receive a penalty. Exact matches for all mixed letter-and-digit identifiers
   (such as INC-4821) take priority. The API's score remains raw cosine similarity.
 - Text duplicates after Unicode normalization, case folding and whitespace
   normalization share one result. The highest-ranked copy supplies the citation.
 - The service scans current vectors and ranks an in-memory candidate list using
   the persistent keyword index. This favors small local collections.
-- New chunks prefer paragraph, line, sentence and word endings within the last
-  200 characters of a 1,000-character window. To apply this to existing files,
+- TXT and PDF chunks prefer paragraph, line, sentence and word endings near the end of a window. To apply this to existing files,
   choose **Reprocess** in Documents, then **Index chunks** if the revision changed.
   Reprocessing replaces saved chunks. Stale vectors are excluded until reindexed.
 
@@ -270,9 +405,9 @@ Spring stores plain JSON under `DOCUMENTS_DIR/chats/` (default
 cited text. Keep this single-user app local. Saved sources are snapshots and can
 differ from the current index. All conversations share the same document library.
 
-English follow-up cues such as “they” and “what about” use up to three recent
+Follow-up cues in English, Spanish, French, Japanese and Chinese use up to three recent
 turns (350 characters per question and per answer) to clarify the query. This heuristic
-can miss references. Each reply still requires fresh evidence from the index.
+can miss references. Mixed letter-and-digit IDs bypass context expansion. Each reply still requires fresh evidence from the index.
 
 | Spring endpoint | Action |
 | --- | --- |
@@ -308,11 +443,21 @@ curl -sS http://127.0.0.1:8080/api/ask \
   -d '{"query":"How do honeybees help plants produce seeds?","topK":5}'
 ```
 
-The request uses the search contract below. Ask considers at most five passages
-with cosine scores of at least 0.30 or exact identifier matches. This starting threshold can miss relevant
-text. Python sends only the question and selected passage text to local Qwen.
+The request uses the search contract below. Classic Ask considers up to five passages.
+Ordinary prose requires a cosine score of at least 0.30. Exact mixed identifiers,
+definitions, glossary entries and role examples can qualify below that threshold.
+Link-heavy navigation is filtered unless it contains recognized evidence.
+Short English definition questions may be answered directly from matching
+sentences, including a matching acronym heading. Role questions can return
+two cited examples. These extractive answers bypass generation. Other answers
+use the local chat model and the selected passages.
 It matches supporting quotes to the retrieved text after normalizing whitespace
-and resolves source metadata from the index.
+and resolves source metadata from the index. If the model produces truncated
+JSON or an answer that fails citation or numeric validation, Python retries once
+with up to two passages from the original results. Exact identifier matches
+take priority, then cosine similarity. The retry uses the same validation rules.
+An explicit model abstention or an empty retrieval ends the request immediately.
+A previous chat answer stays unchanged until you submit a new question.
 
 - HTTP 200 with `status: answered` includes an answer string and a sources array
   with the same fields as search results.
@@ -388,12 +533,17 @@ reopens saved results even when Python is offline.
 
 Spring sends the original bytes to Python on demand. Python reads UTF-8 TXT and
 Markdown (markup preserved) or extracts selectable PDF text using pypdf.
-Each chunk contains up to 1,000 Unicode characters with 150 characters of overlap
-within each page. PDF page numbers start at 1. Blank pages are skipped.
+TXT and PDF chunks contain up to 1,000 Unicode characters with 150 characters
+of overlap within each page. Markdown uses non-overlapping sections and retains
+short blocks up to 1,600 characters. A heuristic budget of 320 estimated tokens
+can shorten these windows. The estimate counts four ASCII word characters or
+one non-ASCII character or punctuation mark per token, rounded up per word.
+Fenced blocks may stay together up to 2,400 characters and 640 estimated tokens.
+Larger blocks are split. These estimates vary from actual model token counts. PDF page numbers start at 1. Blank pages are skipped.
 OCR is not yet available.
 
 - POST `/api/documents/{id}/chunks` generates or replaces `chunks.json` alongside the original after successful parsing.
-- GET `/api/documents/{id}/chunks` returns the saved array of `index` (zero-based), `page` (null for text) and `text`. Missing results return 404.
+- GET `/api/documents/{id}/chunks` returns the saved array of `index` (zero-based), `page` (null for text) and `text`. New Markdown chunks also include `section`. Missing results return 404.
 - The document list includes a `processed` flag. A failed retry preserves previous results.
 - Unreadable, encrypted or empty documents and outputs exceeding 15,000 chunks return 422. Python connection failures or a 30-second timeout return 503.
 
@@ -470,7 +620,7 @@ Stop each process with Ctrl+C.
 
 Spring accepts a different Python base URL via `RAG_URL`. When Python is unavailable, Spring returns 503 with `{"api":"up","python":"down"}`. When Spring is unreachable, the UI shows Python as **Unknown**.
 
-## Verify native v1.0
+## Verify native v1.4
 
 With both models installed, Ollama running and all three project services stopped and ports 18087, 8011 and 5173 free, run from the repository root.
 

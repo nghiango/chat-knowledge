@@ -19,7 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/documents")
 class DocumentController {
     record Document(String id, String name, long size, Instant uploadedAt, boolean processed,
-                    String collection, String duplicateOf) {}
+                    String collection, String relativeFolder, String duplicateOf) {}
     record Edit(String name, String collection) {}
     private final RagClient rag;
 
@@ -32,7 +32,18 @@ class DocumentController {
 
     @PostMapping(consumes = "multipart/form-data")
     @ResponseStatus(HttpStatus.CREATED)
-    synchronized Document upload(@RequestParam("file") MultipartFile file) throws IOException {
+    synchronized Document upload(@RequestParam("file") MultipartFile file,
+                                 @RequestParam(defaultValue = "") String collection,
+                                 @RequestParam(defaultValue = "") String relativeFolder) throws IOException {
+        // A display label only. Never resolve it against the storage root.
+        if (!relativeFolder.isEmpty() && (relativeFolder.length() > 1024 ||
+                relativeFolder.contains("\\") || relativeFolder.contains(":") ||
+                relativeFolder.chars().anyMatch(Character::isISOControl) ||
+                Arrays.stream(relativeFolder.split("/", -1)).anyMatch(
+                        part -> part.isBlank() || part.equals(".") || part.equals(".."))))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        collection = collection.strip();
+        validateCollection(collection);
         String name = file.getOriginalFilename();
         validateName(name);
         if (file.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
@@ -45,6 +56,8 @@ class DocumentController {
             }
             validateContent(staging.resolve("content"), name);
             Files.writeString(staging.resolve("name"), name);
+            if (!collection.isEmpty()) Files.writeString(staging.resolve("collection"), collection);
+            if (!relativeFolder.isEmpty()) Files.writeString(staging.resolve("relativeFolder"), relativeFolder);
             String duplicate = null;
             for (Document existing : list()) {
                 if (existing.size() == file.getSize() && Files.mismatch(staging.resolve("content"),
@@ -60,6 +73,8 @@ class DocumentController {
         } finally {
             Files.deleteIfExists(staging.resolve("content"));
             Files.deleteIfExists(staging.resolve("name"));
+            Files.deleteIfExists(staging.resolve("collection"));
+            Files.deleteIfExists(staging.resolve("relativeFolder"));
             Files.deleteIfExists(staging);
         }
     }
@@ -84,7 +99,8 @@ class DocumentController {
         Path content = dir.resolve("content");
         return new Document(id, Files.readString(dir.resolve("name")), Files.size(content),
                 Files.getLastModifiedTime(content).toInstant(), Files.exists(dir.resolve("chunks.json")),
-                Files.exists(dir.resolve("collection")) ? Files.readString(dir.resolve("collection")) : "", duplicate);
+                Files.exists(dir.resolve("collection")) ? Files.readString(dir.resolve("collection")) : "",
+                Files.exists(dir.resolve("relativeFolder")) ? Files.readString(dir.resolve("relativeFolder")) : "", duplicate);
     }
 
     private void validateContent(Path file, String name) throws IOException {
@@ -105,6 +121,11 @@ class DocumentController {
         } catch (java.nio.charset.CharacterCodingException invalidText) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
+    }
+
+    private void validateCollection(String value) {
+        if (value.length() > 80 || value.chars().anyMatch(Character::isISOControl))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
     }
 
     private void validateName(String name) {
@@ -145,8 +166,8 @@ class DocumentController {
             String old = Files.readString(dir.resolve("name"));
             if (!value.substring(value.lastIndexOf('.')).equalsIgnoreCase(old.substring(old.lastIndexOf('.'))))
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        } else if (value.length() > 80 || value.chars().anyMatch(Character::isISOControl)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        } else {
+            validateCollection(value);
         }
         Path temp = Files.createTempFile(dir, "edit-", ".tmp");
         try {

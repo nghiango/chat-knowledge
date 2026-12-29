@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 import sqlite_vec
 
 import ranking
+import sections
 import runtime
 
 MODEL = runtime.EMBED_MODEL
@@ -82,6 +83,11 @@ def status(document, revision):
     return dict(count=count, model=MODEL, dimensions=DIM)
 
 
+def indexed_text(chunk):
+    heading = chunk.get("section", "")
+    return heading + "\n" + chunk["text"] if heading else chunk["text"]
+
+
 def index(document, data, *, require_source=False):
     revision = hashlib.sha256(data).hexdigest()
     chunks = json.loads(data)
@@ -90,7 +96,7 @@ def index(document, data, *, require_source=False):
     records = []
     for start in range(0, len(chunks), 8):
         batch = chunks[start:start+8]
-        for chunk, vector in zip(batch, embed([c["text"] for c in batch]), strict=True):
+        for chunk, vector in zip(batch, embed([indexed_text(c) for c in batch]), strict=True):
             records.append((vector, document, chunk["index"], chunk["page"],
                             chunk["text"], revision, MODEL))
     with WRITE_LOCK, closing(connect()) as db, db:
@@ -100,9 +106,9 @@ def index(document, data, *, require_source=False):
         db.executemany("""INSERT INTO vectors
             (embedding, document_id, chunk_index, page, content, revision, model)
             VALUES (?, ?, ?, ?, ?, ?, ?)""", records)
-        db.create_function("normalize_text", 1, ranking.normalize)
-        db.execute("""INSERT INTO passages(rowid,body) SELECT rowid,normalize_text(content)
-                      FROM vectors WHERE document_id=?""", (document,))
+        rowids = dict(db.execute("SELECT chunk_index, rowid FROM vectors WHERE document_id=?", (document,)))
+        db.executemany("INSERT INTO passages(rowid,body) VALUES (?,?)",
+                       ((rowids[c["index"]], ranking.normalize(indexed_text(c))) for c in chunks))
     return status(document, revision)
 
 
@@ -121,10 +127,10 @@ def remove(document):
             clear_document(db, document)
 
 
-def search(query, limit, *, hybrid=True, collection=None):
+def search(query, limit, *, hybrid=True, collection=None, diagnostics=False):
     with closing(connect()) as db:
         # Filter before ranking so stale matches cannot displace valid results.
-        db.execute("CREATE TEMP TABLE sources(id TEXT PRIMARY KEY, revision TEXT, name TEXT)")
+        db.execute("CREATE TEMP TABLE sources(id TEXT PRIMARY KEY, revision TEXT, name TEXT, folder TEXT)")
         for (document,) in db.execute("SELECT DISTINCT document_id FROM vectors WHERE model=?", (MODEL,)):
             directory = ROOT / document
             if directory.parent != ROOT or directory.is_symlink() or not (directory / "content").is_file():
@@ -135,19 +141,21 @@ def search(query, limit, *, hybrid=True, collection=None):
                     if (label.read_text(encoding="utf-8") if label.exists() else "") != collection:
                         continue
                 name = (directory / "name").read_text(encoding="utf-8")
+                folder = directory / "relativeFolder"
+                relative = folder.read_text(encoding="utf-8") if folder.is_file() else ""
                 digest = hashlib.sha256()
                 with (directory / "chunks.json").open("rb") as source:
                     for block in iter(lambda: source.read(65536), b""):
                         digest.update(block)
             except FileNotFoundError:
                 continue
-            db.execute("INSERT INTO sources VALUES (?, ?, ?)", (document, digest.hexdigest(), name))
+            db.execute("INSERT INTO sources VALUES (?, ?, ?, ?)", (document, digest.hexdigest(), name, relative))
         if not db.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
             return []
         vector = query_vector(MODEL, query)
         db.row_factory = sqlite3.Row
         rows = db.execute("""
-            SELECT v.rowid AS vectorId, v.document_id AS documentId, s.name AS filename,
+            SELECT v.rowid AS vectorId, v.document_id AS documentId, s.name AS filename, s.folder AS relativeFolder,
                    v.chunk_index AS chunkIndex, v.page, v.content AS text,
                    1 - vec_distance_cosine(v.embedding, ?) AS score
             FROM vectors v JOIN sources s ON s.id=v.document_id AND s.revision=v.revision
@@ -156,4 +164,39 @@ def search(query, limit, *, hybrid=True, collection=None):
         """, (vector, MODEL, -1 if hybrid else limit))
         candidates = [dict(row) for row in rows]
         ids = [row.pop("vectorId") for row in candidates]
-        return ranking.hybrid(db, candidates, query, limit, ids) if hybrid else candidates
+        if not hybrid:
+            return candidates
+        hits = ranking.hybrid(db, candidates, query, limit, ids, diagnostics=diagnostics)
+        return contextualize(db, hits, query)
+
+
+def contextualize(db, hits, query):
+    documents = {}
+    results = []
+    words = set(ranking.terms(query))
+    for hit in hits:
+        if hit["filename"].lower().endswith(".md"):
+            key = hit["documentId"]
+            if key not in documents:
+                try:
+                    data = (ROOT / key / "chunks.json").read_bytes()
+                except FileNotFoundError:
+                    continue
+                revision = db.execute("SELECT revision FROM sources WHERE id=?", (key,)).fetchone()[0]
+                if hashlib.sha256(data).hexdigest() != revision:
+                    continue
+                documents[key] = sections.Document(json.loads(data))
+            doc = documents[key]
+            index = hit["chunkIndex"]
+            _, snippet = ranking.extract(query, hit)
+            path, text, first, last = doc.locate(index, words, snippet.split("\n")[-1])
+            if path:
+                hit["section"] = path
+            if path and text.strip() and not ranking.subject(query) and not ranking.identifiers(query):
+                hit["text"] = text
+                hit["contextStart"], hit["contextEnd"] = first, last
+                if "ranking" in hit:
+                    reason = ranking.evidence(query, hit)
+                    hit["ranking"].update(evidence=reason, eligible=reason in ranking.ACCEPTED)
+        results.append(hit)
+    return results

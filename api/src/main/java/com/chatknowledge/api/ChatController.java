@@ -19,12 +19,13 @@ import tools.jackson.databind.ObjectMapper;
 @RequestMapping("/api/chats")
 class ChatController {
     record Summary(UUID id, String title, long updatedAt) {}
-    record Source(String documentId, String filename, int chunkIndex, Integer page, String text, double score) {}
-    record Answer(String status, String answer, List<Source> sources) {}
+    record Source(String documentId, String filename, String relativeFolder, int chunkIndex, Integer page,
+                  String section, Integer contextStart, Integer contextEnd, String text, double score) {}
+    record Answer(String status, String answer, List<Source> sources, String mode, Integer searches) {}
     record Turn(String query, Answer result, String collection) {}
     record Chat(Summary summary, List<Turn> turns) {}
     record Rename(String title) {}
-    record Message(String query, int expectedTurns, String collection) {}
+    record Message(String query, int expectedTurns, String collection, String mode) {}
 
     private final Path root;
     private final ObjectMapper mapper;
@@ -111,6 +112,11 @@ class ChatController {
         if (request.expectedTurns() != turns.size()) throw new ResponseStatusException(HttpStatus.CONFLICT);
         var payload = new HashMap<String, Object>();
         payload.put("query", query);
+        if (request.mode() != null) {
+            if (!Set.of("classic", "agentic").contains(request.mode()))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            payload.put("mode", request.mode());
+        }
         String collection = request.collection();
         if (collection != null) payload.put("collection", collection);
         if (!turns.isEmpty()) {

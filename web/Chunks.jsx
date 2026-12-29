@@ -1,7 +1,7 @@
 import VectorIndex from './VectorIndex.jsx'
 import React, { useState } from 'react'
 
-export default function Chunks({ item }) {
+export default function Chunks({ item, processAndIndex }) {
   const [chunks, setChunks] = useState(null)
   const [revision, setRevision] = useState(0)
   const [position, setPosition] = useState(0)
@@ -37,6 +37,7 @@ export default function Chunks({ item }) {
   return <>
     {ready && <VectorIndex key={revision} id={item.id} />}
     {!chunks ? <>
+    {!ready && <button className="primary" disabled={busy} onClick={processAndIndex}>Process &amp; index</button>}
     <button disabled={busy} onClick={() => open()}>
       {busy ? 'Loading…' : ready ? 'View chunks' : 'Process document'}
     </button>
@@ -45,6 +46,7 @@ export default function Chunks({ item }) {
     </> : <section>
     <div aria-live="polite">
       Chunk {position + 1} of {chunks.length}{chunk.page && ' · Page ' + chunk.page}
+      {chunk.section && <small>{chunk.section}</small>}
       <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{chunk.text}</pre>
     </div>
     <button disabled={!position} onClick={() => setPosition(position - 1)}>Previous</button>{' '}

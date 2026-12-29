@@ -70,7 +70,7 @@ class JobController {
     @PostMapping
     @ResponseStatus(HttpStatus.ACCEPTED)
     synchronized Map<UUID, String> enqueue(@RequestBody Set<UUID> ids) throws IOException {
-        if (ids.isEmpty() || ids.size() > 100 || ids.stream().anyMatch(Objects::isNull))
+        if (ids.isEmpty() || ids.size() > 5000 || ids.stream().anyMatch(Objects::isNull))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         for (UUID id : ids) {
             if (!Files.isRegularFile(root.resolve(id.toString()).resolve("content")))
@@ -102,6 +102,10 @@ class JobController {
             if (!Files.exists(root.resolve(id.toString()).resolve("chunks.json"))) {
                 stage(id, "processing");
                 chunks.process(id);
+            } else if (mapper.readTree(chunks.status(id)).path("count").asInt(0) > 0) {
+                // Status is scoped to the current chunk revision and embedding model.
+                stage(id, "done");
+                return;
             }
             stage(id, "indexing");
             chunks.index(id);

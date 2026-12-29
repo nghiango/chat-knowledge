@@ -28,12 +28,16 @@ curl -fsS "$CHECK_API/health" | grep -q '"python":"up"'
 curl -fsS "$CHECK_API/diagnostics" > "$tmp/models"
 cat "$tmp/models"
 stack exec -T api curl -fsS http://127.0.0.1:8080/actuator/metrics/jvm.memory.used | grep -q jvm.memory.used
-printf 'Honeybees move pollen between flowers, enabling plants to produce seeds.' > "$tmp/bees.txt"
+printf '# Pollination\n\nHoneybees move pollen between flowers, enabling plants to produce seeds.' > "$tmp/bees.md"
+export CHECK_SECTION="Pollination"
+export CHECK_FOLDER="Science/Insects"
+test "$(curl -s -o /dev/null -w '%{http_code}' -F "file=@$tmp/bees.md" --form-string "relativeFolder=../bad" "$CHECK_API/documents")" = 400
 upload() {
-  curl -fsS -F "file=@$tmp/bees.txt;filename=$1" "$CHECK_API/documents" > "$tmp/result"
+  curl -fsS -F "file=@$tmp/bees.md;filename=$1" --form-string "collection=Field notes" --form-string "relativeFolder=$CHECK_FOLDER" "$CHECK_API/documents" > "$tmp/result"
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$tmp/result"
 }
-id=$(upload bees.txt)
+id=$(upload bees.md)
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["collection"] == "Field notes"' "$tmp/result"
 doc="$CHECK_API/documents/$id"
 curl -fsS -X POST "$doc/chunks" > "$tmp/chunks"
 grep -q Honeybees "$tmp/chunks"
@@ -50,10 +54,11 @@ stack stop
 stack run --rm -T --no-deps rag python storage.py backup > "$tmp/backup.zip"
 stack run --rm -T --no-deps rag python storage.py restore --root /data/recovered < "$tmp/backup.zip"
 stack run --rm -T --no-deps rag python storage.py audit --root /data/recovered
-stack run --rm -T --no-deps rag cat "/data/recovered/$id/content" | cmp - "$tmp/bees.txt"
+stack run --rm -T --no-deps rag cat "/data/recovered/$id/content" | cmp - "$tmp/bees.md"
+test "$(stack run --rm -T --no-deps rag cat "/data/recovered/$id/relativeFolder")" = "$CHECK_FOLDER"
 echo "Passed offline backup, restore and audit"
 stack down
 stack up --wait --wait-timeout 150
-curl -fsS "$doc/download" | cmp - "$tmp/bees.txt"
+curl -fsS "$doc/download" | cmp - "$tmp/bees.md"
 curl -fsS "$doc/chunks" | cmp - "$tmp/chunks"
 echo 'Passed proxy, API, metrics and volume persistence across container recreation'

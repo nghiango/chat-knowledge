@@ -26,7 +26,8 @@ class LocalAccessFilter extends OncePerRequestFilter {
         }
         boolean upload = request.getContentType() != null &&
                 request.getContentType().toLowerCase(Locale.ROOT).startsWith("multipart/form-data");
-        long limit = upload ? 11L * 1024 * 1024 : 32768;
+        boolean batch = "POST".equals(request.getMethod()) && "/api/jobs".equals(request.getRequestURI());
+        long limit = upload ? 11L * 1024 * 1024 : (batch ? 256L * 1024 : 32768);
         if (request.getContentLengthLong() > limit) {
             response.sendError(413);
             return;

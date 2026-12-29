@@ -1,3 +1,4 @@
+import { displayPath, citationLocation } from './folder.js'
 import { streamReply } from './stream.js'
 import Collection from './Collection.jsx'
 import React, { useEffect, useRef, useState } from 'react'
@@ -26,14 +27,15 @@ function Turn({ turn }) {
   return <article>
     <div className="question">{turn.query}{turn.collection != null && <small>{turn.collection || 'Unfiled'}</small>}</div>
     <div className="reply">
-      {answer ? <Answer>{answer}</Answer> : 'Insufficient evidence. Try a more specific question or index additional documents.'}
+      {answer ? <Answer>{answer}</Answer> : 'I couldn’t verify an answer from the selected documents. Check the search scope or try Search to inspect matching passages.'}
       {sources.map((item, i) => <button key={i} className="cite"
-        aria-label={'Source ' + (i + 1) + ', ' + item.filename} aria-expanded={i === selected}
+        aria-label={'Source ' + (i + 1) + ', ' + displayPath(item)} aria-expanded={i === selected}
         onClick={() => select(i === selected ? null : i)}>[{i + 1}]</button>)}
     </div>
+    {turn.result.mode === 'agentic' && <small>Agentic · {turn.result.searches} {turn.result.searches === 1 ? 'search' : 'searches'}</small>}
     {source && <aside>
-      <a href={'#doc-' + source.documentId}>{source.filename}</a>
-      <small>Chunk {source.chunkIndex + 1}{source.page && ' · Page ' + source.page}</small>
+      <a href={'#doc-' + source.documentId}>{displayPath(source)}</a>
+      <small>{citationLocation(source)}</small>
       <div className="reply">{source.text}</div>
     </aside>}
   </article>
@@ -41,6 +43,7 @@ function Turn({ turn }) {
 
 export default function Chat() {
   const [names, setNames] = useState([])
+  const [mode, setMode] = useState(() => localStorage.getItem('ragMode') === 'classic' ? 'classic' : 'agentic')
   const [scope, setScope] = useState(null)
   const [list, setList] = useState([])
   const [chat, setChat] = useState(null)
@@ -157,9 +160,13 @@ export default function Chat() {
       stopping.current = false
       try {
         const next = await streamReply(active.summary.id,
-          { query, collection: scope, expectedTurns: active.turns.length }, event => {
+          { query, mode, collection: scope, expectedTurns: active.turns.length }, event => {
             setGenerating(true)
-            if (event.type === 'draft') {
+            if (event.type === 'agent') {
+              const stages = { search: 'Searching documents · pass ' + event.searches,
+                plan: 'Checking coverage…', synthesize: 'Writing from the evidence…', review: 'Checking citations…' }
+              setBusy(stages[event.stage] || 'Checking evidence…')
+            } else if (event.type === 'draft') {
               setPreview(event.text)
               setBusy('Draft · checking evidence…')
             } else setBusy(event.type === 'retrieving' ? 'Finding passages…' : 'Generating reply…')
@@ -279,6 +286,13 @@ export default function Chat() {
             <div className="tools">
               <a href="#documents" title="Open library" aria-label="Library"><FileText /></a>
               <Collection names={names} value={scope} change={setScope} />
+              <select aria-label="Answer mode" value={mode} disabled={!!busy} onChange={e => {
+                setMode(e.target.value)
+                localStorage.setItem('ragMode', e.target.value)
+              }}>
+                <option value="agentic">Agentic</option>
+                <option value="classic">Classic</option>
+              </select>
               {generating ? <button type="button" className="primary stop" onClick={stop}>Stop</button> :
                 <button className="primary" aria-label="Send" disabled={!!busy || !draft.trim()}><ArrowUp /></button>}
             </div>
@@ -289,7 +303,7 @@ export default function Chat() {
           </div> : <small>Check the cited passages for accuracy.</small>}
         </div>
       </div>
-      <div className="page" hidden={page !== 'Search'}><Search key={JSON.stringify(scope)} scope={scope} setScope={setScope} names={names} /></div>
+      <div className="page" hidden={page !== 'Search'}><Search key={JSON.stringify(scope)} scope={scope} setScope={setScope} names={names} mode={mode} /></div>
       <div className="page" hidden={page !== 'Documents'}><Library setNames={setNames} route={route} /></div>
     </main>
   </div>

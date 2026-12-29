@@ -34,7 +34,25 @@ def check():
         assert saved == events[-1]["chat"]
         turn, = saved["turns"]
         assert turn["result"]["sources"] and "pollen" in turn["result"]["answer"].lower()
+        if "CHECK_SECTION" in os.environ:
+            assert turn["result"]["sources"][0]["section"] == os.environ["CHECK_SECTION"]
+        if "CHECK_FOLDER" in os.environ:
+            assert turn["result"]["sources"][0]["relativeFolder"] == os.environ["CHECK_FOLDER"]
     print("Passed stream cancellation, drafts and final cited save")
+    if "CHECK_SECTION" in os.environ:
+        with request(chat + "/messages/stream", dict(query, expectedTurns=1, mode="agentic",
+                                                     collection="Field notes")) as stream:
+            events = [json.loads(line) for line in stream]
+        assert events[-1]["type"] == "complete"
+        assert any(e.get("stage") == "review" for e in events)
+        with request(chat) as response:
+            turn = json.load(response)["turns"][-1]
+        result = turn["result"]
+        assert turn["collection"] == "Field notes"
+        assert result["mode"] == "agentic" and 1 <= result["searches"] <= 3
+        assert result["sources"][0]["section"] == os.environ["CHECK_SECTION"]
+        assert "pollen" in result["answer"].lower()
+        print("Passed agentic search, review, scoped citations and saved search count")
     good, bad = sys.argv[1:]
     with request("/jobs", [good, bad]) as response:
         assert response.status == 202

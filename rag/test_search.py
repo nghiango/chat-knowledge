@@ -24,7 +24,7 @@ class SearchTests(unittest.TestCase):
                 vectors.index(name, data)
             hits = vectors.search("test", 5)
             self.assertEqual([h["documentId"] for h in hits], ["second", "first"])
-            self.assertEqual(hits[0], dict(documentId="second", filename="second.pdf",
+            self.assertEqual(hits[0], dict(documentId="second", filename="second.pdf", relativeFolder="",
                                           chunkIndex=0, page=3, text="second", score=1))
             (folder / "chunks.json").write_bytes(b"[]")
             self.assertEqual(vectors.search("test", 1)[0]["documentId"], "first")

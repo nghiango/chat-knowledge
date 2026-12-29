@@ -2,6 +2,8 @@ from io import BytesIO
 
 from pypdf import PdfReader
 
+import sections
+
 SIZE = 1000
 OVERLAP = 150
 
@@ -25,9 +27,16 @@ def parse(data, kind):
         text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
         if "\x00" in text:
             raise ValueError("Binary data")
+        if kind == "md":
+            for section, part in sections.markdown(text):
+                item = dict(index=len(chunks), page=page, text=part, section=section)
+                chunks.append(item)
+                if len(chunks) > 15000:
+                    raise ValueError("Too many chunks")
+            continue
         start = 0
         while start < len(text):
-            end = min(start + SIZE, len(text))
+            end = start + sections.token_end(text[start:start + SIZE], sections.BUDGET)
             if end < len(text):
                 # Prefer paragraph and sentence endings in the last 20%.
                 for separator in ("\n\n", "\n", ". ", "? ", "! ", "。", "！", "？", " "):

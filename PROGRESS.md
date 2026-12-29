@@ -205,3 +205,91 @@ Next planned milestone is v1.0, release hardening and validation.
 
 - [x] Add one-command Docker startup, service management and isolated test targets. Document them in the README.
 - [x] Verify default startup on port 15179, three healthy services, API connectivity, status and teardown in a disposable Compose project.
+
+## v1.1.0 · Retrieval quality
+
+- [x] Improve multilingual retrieval and follow-up handling. Filter repeated passages.
+- [x] Support a local cross-encoder endpoint with hybrid fallback.
+- [x] Show search performance and add grounded answer checks.
+- [x] Validate both embedding models, builds and integration. Document limitations.
+
+### v1.1.0 verification
+
+- All 29 Python tests passed under each embedding configuration. Compose built the services and passed streaming, jobs, backup, restore and persistence checks with Ollama.
+- Hybrid top-1 remained 19/20 for MiniLM and 20/20 for Qwen3 on the same fixture. Reranking was disabled. Mocked responses covered ordering, exact IDs, invalid output and timeout fallback. No live cross-encoder was tested.
+- The first answer evaluation invented an 11 am closing time. After adding numeric validation, both runs of make evaluate passed two supported and two unsupported questions. This is a limited regression check for the local chat model.
+- React built successfully. Search timing and result statistics were not manually verified in a browser.
+
+### Folder import
+
+- [x] Review nested folder entries, filter files and import sequentially into an editable collection. Preselect up to 100 successes for processing and keep failures for retry.
+- [x] Verify filtering and multipart requests with `node --test web/folder.test.js`. React build and `make test WITH_OLLAMA=1` passed, including collection assignment, indexing, recovery and download after recreation.
+- The native browser picker was not manually tested. Imports are snapshots and preserve filenames only.
+
+### Folder paths and citations
+
+- [x] Retain subfolder labels on new imports. Show and filter paths in Documents, and include them in search and saved citations. Existing imports continue to show the filename.
+- [x] Three Node folder tests, 29 Python tests and the React build passed. Docker integration verified rejection of parent traversal, nested citation persistence, restored folder metadata and downloads after restart.
+- Folder labels are metadata. Chat scope remains collection-wide. The native folder picker was not exercised manually.
+
+### Folder processing progress
+
+- [x] Show a separate folder upload bar and a sticky batch bar below Process & index with the current file, phase, percentage, indexed count and failures.
+- [x] Verify six Node tests and the production build. React markup checks passed for processing, indexing, success and failure. Vite's live reload socket was blocked during markup checks. Browser scrolling was not tested.
+
+### One-click folder chunking and indexing
+
+- [x] Queue all successful folder uploads by default. Preserve import-only mode and add single-file upload with indexing.
+- [x] Separate all-visible and selected actions. Support 5,000 files per job, reuse existing chunks and skip current indexes.
+- [x] Eight frontend tests and React build passed. Spring's 101-file test with a simulated chunk service verified one new file, one stale index and 99 current indexes. Docker integration passed with Ollama.
+- [x] With real local embeddings, verified every stored chunk against two long test files, including both final markers (13 chunks per file). Browser clicks were not manually tested.
+
+### Citation recovery for broad questions
+
+- Reproduced an unmatched model quotation and truncated JSON for variants of “What is Java?”. Retrieval found relevant documents.
+- Retry malformed or unverifiable answers once with a smaller subset of the same evidence. Preserve explicit abstentions, collection boundaries and source validation.
+- All 32 Python tests passed with each embedding configuration. Rebuilt the local RAG service and verified cited answers through live streaming in both all-document and collection scopes and through Spring Ask. No chat turns were written by the checks.
+
+## v1.2.0 · Retrieval quality overhaul
+
+- [x] Fuse independent semantic and keyword candidates, prioritize definitions and penalize navigation.
+- [x] Use exact evidence for short technical questions and show search diagnostics.
+- [x] Test Java study questions and existing retrieval and abstention suites.
+- [x] Verify local deployment and record limitations.
+
+### v1.2.0 verification
+
+- Rebuilt the local Compose stack using the existing 635 documents, embedding model and indexes. All three services reported healthy. Live Search and Ask returned the JMM and PECS definitions first and cited two producer examples.
+- All 11 study questions matched the expected concept pattern at rank one and in a cited answer. This regression set was used during development and is not an independent accuracy estimate. PECS ranked 247th by cosine and second by keyword before fusion.
+- Both embedding configurations passed 37 Python tests and four answer checks. The 20-query fixture retained hybrid top-one scores of 19/20 and 20/20. Eight frontend tests, production build and isolated Compose integration passed. Ranking diagnostics were verified via HTTP, not manually in the browser.
+- Short English definitions use literal excerpts. Overlapping meanings can still require a narrower query. Existing conversations are unchanged.
+
+## v1.3.0 · Structure-aware retrieval
+
+- [x] Preserve Markdown sections, fenced code and question/answer blocks with bounded token estimates.
+- [x] Retrieve matching child passages with surrounding section context and support legacy chunks.
+- [x] Show section paths and chunk ranges in search, previews and saved citations.
+- [x] Validate the deeper study questions, existing regressions and local deployment.
+
+### v1.3.0 verification
+
+- Dry-run parsing covered 635 Markdown documents. The new parser produced 10,592 chunks with 10,591 section labels. No existing chunks or embeddings were replaced.
+- Temporary copies of the JMM and PECS documents produced 45 indexed chunks. Both fresh and existing indexes returned section citations for the visibility and wildcard questions. A trial answer repeated the PECS acronym without the explanation. Matching paired rules now return the cited read and write conditions.
+- All 42 Python tests passed on both embedding configurations. Nine frontend tests, the React build, Spring tests and disposable Compose integration passed. Hybrid retrieval remained 19/20 on MiniLM and 20/20 on Qwen3. All four answer cases passed per run.
+- The deployed stack reported three healthy services and 635 documents. Live technical evaluation passed 11 concept checks and both explanation checks. Verified section labels and ranges through HTTP and citation persistence in an isolated chat. Browser layout was not manually checked.
+- Token counts are estimates. Oversized blocks can split, and inferred paths in older chunks can be ambiguous. These regression checks do not measure general answer accuracy.
+
+## v1.4.0 · Agentic retrieval
+
+- [x] Add a local search agent with bounded retries, collection isolation and citation checks.
+- [x] Connect chat mode selection, progress and persisted search counts.
+- [x] Compare both modes against the same local library and test abstention.
+- [x] Validate the local deployment and record limitations.
+
+### v1.4.0 verification
+
+- Agentic mode is active in the browser by default. Classic remains selectable and is the default for clients omitting mode. Direct source extracts can finish in one search. Multi-step answers can use three collection-scoped searches and local model review.
+- Baseline Classic returned no answer for ArrayList versus LinkedList and described consumer deduplication for producer retries. The agent returned two list definitions and identified producer IDs and sequence numbers after refining its search.
+- The deployed stack passed all 17 Java study checks and four fixed evidence checks, including two abstentions. These are development regressions using expected phrases and citations. The reviewer uses the same local model and can miss errors.
+- Verified both modes and an empty collection through the live API. All 635 documents remain. No reindex or chat migration was required. The isolated Docker suite passed both streaming flows, saved agent metadata, backup, restore and persistence.
+- All 50 Python tests passed under each embedding configuration. Nine frontend tests and the production build passed. The mode selector was not manually exercised in a browser.
