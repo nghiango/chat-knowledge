@@ -1,6 +1,6 @@
 import { displayPath, citationLocation } from './folder.js'
 import Collection from './Collection.jsx'
-import Answer from './Answer.jsx'
+import Answer, { Passage } from './Answer.jsx'
 import React, { useState } from 'react'
 
 export default function Search({ scope, setScope, names, mode }) {
@@ -39,7 +39,7 @@ export default function Search({ scope, setScope, names, mode }) {
         }
         setAnswer(results.answer)
         setHits(results.sources)
-        setMessage('Answer for “' + query + '”')
+        setMessage(results.status === "clarification_needed" ? "Clarification needed" : 'Answer for “' + query + '”')
         return
       }
       setMetrics({
@@ -79,7 +79,7 @@ export default function Search({ scope, setScope, names, mode }) {
     </small>}
     {answer && <article>
       <Answer>{answer}</Answer>
-      <h3>Supporting passages</h3>
+      {hits.length > 0 && <h3>Supporting passages</h3>}
     </article>}
     {hits.map((hit, index) => <article key={hit.documentId + ':' + hit.chunkIndex}>
       <a href={'#doc-' + hit.documentId}>{displayPath(hit)}</a>
@@ -92,7 +92,7 @@ export default function Search({ scope, setScope, names, mode }) {
         <small>{hit.ranking.eligible ? 'Eligible' : 'Excluded'} · {hit.ranking.evidence}
           {mode === 'classic' && index >= 5 && ' · Outside the first five passages used by Classic Ask'}</small>
       </details>}
-      <div style={{ whiteSpace: 'pre-wrap' }}>{hit.text}</div>
+      <Passage>{hit.text}</Passage>
     </article>)}
   </section>
 }

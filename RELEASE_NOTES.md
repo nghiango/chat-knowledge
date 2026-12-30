@@ -1,8 +1,38 @@
-# Chat Knowledge 1.4.0
+# Chat Knowledge 1.8.0
 
 This release targets one person running a local library. Keep the app on loopback.
 It has no login or TLS. Local processes can access the API. Use trusted documents
 and check citations before relying on generated answers.
+
+## Changes in 1.8
+
+- Classic and Agentic resolve common follow-ups using recent turns from the selected collection and require fresh sources.
+- Agentic handles short comparisons, multipart requests, search rewriting and model-assisted intent classification.
+- The new `clarification_needed` response carries a question and an empty sources array. API clients should allow this status alongside `answered` and `insufficient_evidence`.
+- Run `make` to upgrade. Models, indexes and stored chat formats remain compatible. No query or answer translation was added.
+
+## Changes in 1.7
+
+- Markdown heading maps are cached by document revision and built during indexing or first retrieval. Restarting clears the cache.
+- Long outlines, lists and tables can span multiple answer pages. Repeat the question with `page 2` to continue. Nested groups stay together and table headers repeat.
+- Selected Spanish, French and Vietnamese list terms can match English headings. Extracted answers keep the original language.
+- The hierarchy evaluation checks extracted lines against the cited passage in order. Existing indexes remain compatible. Run `make` to upgrade.
+
+## Changes in 1.6
+
+- Classic and Agentic can retrieve Markdown outlines, bullet lists and tables from matching sections, including legacy indexes.
+- Queries can inherit topic names from parent headings. The agent receives nearby section names and expands its candidate pool for list questions.
+- Citations retain section paths and chunk ranges. Run `make evaluate-hierarchy` to check both modes against the example study library.
+- Run `make` to upgrade. No database changes or reindexing are required.
+
+## Changes in 1.5
+
+- Classic and Agentic adapt answer length and formatting to the question.
+- Paired rules and definitions use labeled bullets. Multi-attribute comparisons can use Markdown tables.
+- Both engines check for repeated prose, dangling example introductions and unclosed fences.
+- Agentic review can request one extra synthesis and evidence check for readability.
+- Code blocks support highlighting and copying. Mermaid diagrams have a sandboxed preview and a source view.
+- Run `make` to upgrade. Existing chats, indexes and API request formats remain compatible.
 
 ## Changes in 1.4
 

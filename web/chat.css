@@ -118,3 +118,14 @@ select { background:var(--card); color:var(--ink); border:1px solid var(--stroke
 .document-path, .page article a, .composer a { overflow-wrap:anywhere }
 .tools select[aria-label="Answer mode"] { flex:none; margin:0; max-width:42%; font-size:13px }
 .tools select[aria-label="Search scope"] { flex:1 }
+
+.markdown, .passage { min-width: 0; white-space: normal; }
+.code-block { margin: .8rem 0; overflow: hidden; border: 1px solid var(--stroke); border-radius: 10px; background: #0d1117; color: #e6edf3; }
+.code-tools { display: flex; align-items: center; gap: .4rem; background: #212936; padding: .4rem .7rem; }
+.code-tools span { margin-right: auto; font: .85rem monospace; overflow-wrap: anywhere; }
+.code-block .code-tools button { padding: .28rem .6rem; color: #eef5fc; background: #303c4d; border: 1px solid #506075; font-size: .8rem; }
+.code-block .code-tools button:hover { background: #45566c; }
+.code-block pre { margin: 0; padding: 0; white-space: pre; background: transparent; }
+.code-block pre code.hljs { display: block; padding: 1rem; line-height: 1.55; text-align: left; }
+.code-block iframe { display: block; width: 100%; border: none; background: white; }
+.code-block [role=status] { padding: .75rem; font-size: .9rem; }

@@ -1,6 +1,6 @@
 COMPOSE ?= docker compose
 
-.PHONY: all run up logs status stop down test evaluate evaluate-technical evaluate-agent help
+.PHONY: all run up logs status stop down test evaluate evaluate-technical evaluate-agent evaluate-hierarchy evaluate-understanding help
 
 all run: up
 
@@ -31,6 +31,12 @@ evaluate:
 evaluate-technical:
 	$(COMPOSE) exec -T rag python evaluate_technical.py
 
+evaluate-understanding:
+	$(COMPOSE) exec -T rag python evaluate_understanding.py
+
+evaluate-hierarchy:
+	python3 rag/evaluate_hierarchy.py --api "http://$$($(COMPOSE) port web 8080)/api"
+
 evaluate-agent:
 	$(COMPOSE) exec -T rag python evaluate_answers.py --agentic
 	$(COMPOSE) exec -T rag python evaluate_technical.py --agentic
@@ -42,6 +48,8 @@ help:
 	  'make status   Show service health and ports' \
 	  'make stop     Stop services' \
 	  'make down     Remove containers and keep library data' \
+	  'make evaluate-understanding  Check references, code and multipart questions' \
+	  'make evaluate-hierarchy  Check list and table retrieval in both modes' \
 	  'make evaluate-agent  Check agentic evidence and Java questions' \
 	  'make evaluate-technical  Check the running Java study library' \
 	  'make evaluate Run native retrieval and answer checks' \

@@ -7,6 +7,12 @@ import answers
 @patch("answers.vectors.search")
 @patch("answers.generate")
 class AnswerTests(unittest.TestCase):
+    def test_formatted_answers(self, generate, search):
+        self.assertIn("```mermaid", answers.format_instruction("Show PECS with a Mermaid diagram"))
+        self.assertIn("language tag", answers.format_instruction("Show me some Java code"))
+        self.assertEqual("", answers.format_instruction("What is a status code?"))
+        self.assertIsNone(answers.direct_answer("Show a flowchart", [], None))
+
     def test_no_evidence(self, generate, search):
         for hits in ([], [dict(score=0.1, text="irrelevant")]):
             search.return_value = hits
@@ -108,6 +114,7 @@ class AnswerTests(unittest.TestCase):
                       "- Write: When saving a file, use a writer.")
         search.return_value = [source]
         answer = answers.answer("When should I read and write?", 5)
+        self.assertIn("- **Read**", answer["answer"])
         self.assertIn("reader", answer["answer"])
         self.assertIn("writer", answer["answer"])
         self.assertEqual(answer["sources"], [source])

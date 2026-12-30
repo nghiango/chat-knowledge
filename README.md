@@ -1,6 +1,6 @@
 # Chat Knowledge
 
-## v1.4.0 · Docker Desktop quick start
+## v1.8.0 · Docker Desktop quick start
 
 Chat Knowledge is a single-user local RAG workspace. See the [release notes](RELEASE_NOTES.md)
 for upgrade, recovery and validation details. Keep services on loopback.
@@ -40,6 +40,95 @@ Nginx forwards /api traffic without response buffering. Spring and Python share
 /data/documents in the named knowledge volume. Both run as UID 10001. Compose uses
 a separate library from the native ~/.chat-knowledge directory. Existing native
 documents and chats are left untouched. Do not run two writers against the same SQLite files.
+
+### Query understanding in v1.8
+
+In a chat, ask “Redis use cases” and then “Explain the third one”. Both modes
+resolve positions in top-level lists and simple tables. They search the selected
+collection again before answering. Try “What is PECS?” followed by “Give me a
+Java example”. A complete matching example can be quoted from a freshly retrieved
+passage. If a reference is missing or follows a two-topic comparison, a reply
+can ask for clarification. Restate the question with the topic you mean.
+
+Agentic mode supports “Redis vs Kafka” and two or three independent questions,
+such as “What is JMM? What is PECS?”. It reserves evidence for each part within
+the existing three-search budget. Use explicit question boundaries. Implicit
+dependencies can be missed. Classic retains its single search.
+
+Both modes can expand technical shorthand such as “JMM visibility”. On less
+structured questions the Agentic planner can classify intent and propose a
+technical search. Term overlap guides retries and helps check multi-part
+coverage. It is a heuristic, not a calibrated probability. The same local model
+reviews generated answers, so inspect citations for important details.
+No language translation service or new model is needed.
+
+Run `make evaluate-understanding` with the matching study library to exercise
+follow-ups, a verbatim code example, shorthand, comparisons and multi-part
+retrieval. The checks pass history directly to Python without saving chats.
+`make test WITH_OLLAMA=1` exercises saved turns and collection boundaries in an
+isolated test project.
+
+### Hierarchical retrieval in v1.7
+
+Ask “Redis use cases”, “What are the Redis eviction policies?” or “What are the
+Spring transaction propagation types?” in either mode. The service builds a heading
+map at Markdown indexing time. Existing documents populate the cache on first use.
+A process restart clears the cache. Each search still verifies chunk hashes and
+collection membership. The cache holds up to 128 maps representing up to 16 MiB
+of chunk JSON. This is a source-size budget, not a cap on Python memory.
+No reindex or migration is needed. It can match a topic in a parent heading,
+collect sibling titles, and return Markdown lists or tables across chunk boundaries.
+Source previews contain selected lines. The chunk range spans their original locations.
+
+A matching numbered outline takes priority over a summary table. Otherwise
+eligible lists and tables in the introductory section are paged in source order.
+When a response shows a page count, repeat the original standalone question with
+`page 2` appended, for example `Queue features page 2`. Replace an existing page number
+when moving forward. Pages use the same scope and query. A changed index can change
+the results. A nonexistent page can return insufficient evidence.
+
+English list requests support selected Spanish, French and Vietnamese equivalents
+for use cases, types, features, advantages, strategies and eviction policies. Try
+`¿Cuáles son los casos de uso de Redis?`, `Quels sont les cas d’utilisation de Redis ?`
+or `Liệt kê các trường hợp sử dụng của Redis`. Extracted material keeps its source
+language. More specific questions
+use normal retrieval, which can include a short parent introduction or reconstruct
+a table with its header. For broad list queries the planner can use nearby section
+names to refine a search. Agentic “why” and “how” questions keep focused excerpts
+to avoid introducing unrelated sections into explanations.
+The agent considers up to 18 initial candidates for broad lists and 12 for ordinary
+questions with default settings. The three-search limit still applies.
+
+Pages normally contain up to 40 complete items or 4,800 characters, including
+repeated table headers. Indented continuations and nested items stay with their
+parent. Tables may omit outer pipes. A single long item with its header can use
+up to 12,000 characters. Larger units, linked lists, HTML tables, multiline cells
+and unusual Markdown can require ordinary retrieval or a more specific question.
+
+Run `make evaluate-hierarchy` with the matching study library to check both modes
+through the API. It checks phrases, citation ranges and extracted lines in order
+without saving chats. It cannot establish that the original source is correct or
+that retrieval found every relevant passage.
+
+### Readable answers in v1.5
+
+Classic and Agentic share English question patterns and Markdown writing rules.
+Ask “Compare ArrayList and LinkedList” for a short comparison, “Compare ArrayList
+and LinkedList in a table” for a table, or “Explain PECS in detail with a Java
+code example” for a longer explanation. Include “briefly” for a short answer.
+These instructions guide local generation. Actual length and formatting vary with
+the model and evidence. There is no new preference to configure.
+
+Direct comparisons keep the source wording and emphasize labels. Generated
+responses use question-specific prompts for definitions, choices, causes,
+procedures, comparisons, architecture and troubleshooting. Final answer cleanup
+removes obvious repeated prose and trailing example lead-ins. Unclosed code
+fences fail validation. Drafts can look different while streaming.
+
+On the multi-step path, the agent checks readability during evidence review.
+If time permits, it can try one more draft using the same retrieved evidence.
+The previous supported answer remains available if that attempt fails verification.
+Direct extracts and the single-pass definition path skip model review.
 
 ### Agentic chat
 
@@ -406,7 +495,9 @@ cited text. Keep this single-user app local. Saved sources are snapshots and can
 differ from the current index. All conversations share the same document library.
 
 Follow-up cues in English, Spanish, French, Japanese and Chinese use up to three recent
-turns (350 characters per question and per answer) to clarify the query. This heuristic
+turns in the same scope. Spring sends up to 350 characters per question and 6,000
+per answer for resolving list references. General model history is limited to
+350 characters per field. This heuristic
 can miss references. Mixed letter-and-digit IDs bypass context expansion. Each reply still requires fresh evidence from the index.
 
 | Spring endpoint | Action |
@@ -620,7 +711,7 @@ Stop each process with Ctrl+C.
 
 Spring accepts a different Python base URL via `RAG_URL`. When Python is unavailable, Spring returns 503 with `{"api":"up","python":"down"}`. When Spring is unreachable, the UI shows Python as **Unknown**.
 
-## Verify native v1.4
+## Verify native v1.8
 
 With both models installed, Ollama running and all three project services stopped and ports 18087, 8011 and 5173 free, run from the repository root.
 
@@ -632,3 +723,18 @@ sh smoke.sh
 ```
 
 The smoke test starts Vite and Spring, checks the 503 response through the proxy, starts Python, checks for 200 and tests document uploads through the proxy. It indexes sample text twice and restarts Spring and Python to verify persistence, checks semantic search, a cited answer and an unsupported question, then stops its processes and removes its temporary storage.
+
+### Code and Mermaid in chat
+
+Ask either mode to “Show a Java code example for PECS” or “Draw a Mermaid flowchart of the indexing process.” Answers still require evidence from the selected documents. You can also paste fenced Markdown directly into chat.
+
+```java
+List<? extends Number> producer;
+```
+
+```mermaid
+flowchart LR
+  Document --> Chunks --> Index
+```
+
+Use **Copy** for the block contents and **Source** to inspect a diagram. Complete fenced blocks in search results, citations and chunk previews have an **Original text** toggle. Partial source blocks stay plain. Diagrams render locally in a sandbox. Use simple Mermaid without configuration directives or front matter. Invalid or oversized diagrams fall back to source.

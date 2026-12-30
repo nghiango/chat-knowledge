@@ -47,6 +47,37 @@ if [ "${WITH_OLLAMA:-0}" = 1 ]; then
   printf '%%PDF-1.7\ninvalid' > "$tmp/broken.pdf"
   bad=$(curl -fsS -F "file=@$tmp/broken.pdf" "$CHECK_API/documents" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
   python3 rag/check_stream.py "$id" "$bad"
+  cat > "$tmp/queue.md" <<'EOF'
+# Queue features
+## 1. Enqueue
+- **Definition:** Add a message to the queue.
+## 2. Dequeue
+- **Definition:** Remove the next message from the queue.
+## 3. Deduplication
+- **Definition:** Detect repeated messages and suppress duplicate processing.
+EOF
+  queue=$(curl -fsS -F "file=@$tmp/queue.md" --form-string "collection=Queues" "$CHECK_API/documents" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  curl -fsS -X POST "$CHECK_API/documents/$queue/chunks" >/dev/null
+  curl -fsS -X POST "$CHECK_API/documents/$queue/chunks/index" >/dev/null
+  PYTHONPATH=rag python3 - <<'PYTEST'
+import json
+from check_stream import request
+
+with request("/chats", method="POST") as response:
+    path = "/chats/" + json.load(response)["summary"]["id"] + "/messages"
+for i, (query, scope) in enumerate([("Queue features", "Queues"), ("Explain the third one", "Queues"),
+                                   ("Explain the third one", "Elsewhere")]):
+    with request(path, dict(query=query, collection=scope, expectedTurns=i, mode="agentic")) as response:
+        result = json.load(response)["turns"][-1]["result"]
+    if i == 0:
+        assert "3. Deduplication" in result["answer"], result
+    elif i == 1:
+        assert result["sources"] and "suppress duplicate processing" in result["answer"], result
+    else:
+        assert result["status"] == "clarification_needed" and not result["sources"], result
+print("Passed saved follow-up and cross-collection clarification")
+PYTEST
 else
   grep -Eq '"ready": *false' "$tmp/models"
 fi

@@ -293,3 +293,70 @@ Next planned milestone is v1.0, release hardening and validation.
 - The deployed stack passed all 17 Java study checks and four fixed evidence checks, including two abstentions. These are development regressions using expected phrases and citations. The reviewer uses the same local model and can miss errors.
 - Verified both modes and an empty collection through the live API. All 635 documents remain. No reindex or chat migration was required. The isolated Docker suite passed both streaming flows, saved agent metadata, backup, restore and persistence.
 - All 50 Python tests passed under each embedding configuration. Nine frontend tests and the production build passed. The mode selector was not manually exercised in a browser.
+
+## Code blocks and Mermaid
+
+- [x] Share fenced code highlighting, copying, and sandboxed Mermaid previews across answers, questions, citations, search results and chunks.
+- [x] Add formatting guidance to Classic and Agentic synthesis while preserving citation and evidence checks.
+- [x] Verify the production build, 51 Python tests and 10 frontend tests. Test Java copying, flowchart and sequence rendering, source switching and malformed input in headless Chrome with the production CSP.
+
+## v1.5 · Structured and readable answers
+
+- [x] Share response rules, intent detection, prompt composition and length guidance.
+- [x] Format comparisons, technical examples and workflows across both engines.
+- [x] Remove redundant prose and dangling lead-ins. Check readability during review.
+- [x] Verify presentation, citations and regression suites.
+
+### v1.5 verification
+
+- 56 Python tests and 10 frontend tests passed. The web production build and Docker build including Spring tests succeeded. All three deployed services reported healthy.
+- Both modes passed the four fixed evidence checks. Agentic passed all 17 Java study checks for expected phrases and citations. These checks do not grade every generated statement.
+- Inspected live PECS guidance and ArrayList versus LinkedList. Both used an introductory sentence and two bold-labeled bullets. No saved chat or index migration was needed.
+
+## v1.5 · Use-case retrieval fix
+
+- [x] Reproduced abstention for “Redis Use cases”. Lua scripting outranked the matching parent, and the agent omitted headings from evidence.
+- [x] Extract numbered child headings across Markdown chunks, preserve exact outline priority and verify one cited outline within the selected collection.
+- [x] All 57 Python tests passed. Both question forms in Classic and Agentic returned 11 items from topics/redis/concepts.md through the deployed API. Agentic used one search. No reindex required.
+
+## v1.6 · Hierarchical retrieval
+
+- [x] Build a Markdown document map and rank headings within the selected collection.
+- [x] Retrieve parents, sibling lists and tables across chunk boundaries with source ranges.
+- [x] Use structure in Classic and Agentic answers and adapt retrieval depth.
+- [x] Verify isolated fixtures, deployed queries and prior regressions.
+
+### v1.6 verification
+
+- 65 Python tests and 10 frontend tests passed. The production web build, Spring tests and Docker build passed.
+- All 12 live hierarchy checks passed across both modes for Redis use cases, eviction policies, Spring propagation, Java collectors, Kafka delivery semantics and caching strategies.
+- Wider planner context initially hurt Kafka retry and JDK/JRE explanations. Restricted nearby headings to broad list planning and retained focused retrieval for Agentic why/how questions. All 17 study checks and 4 fixed evidence checks then passed.
+- Deployed locally without reindexing. The checks verify phrases and citations, not complete factual accuracy.
+
+## v1.7 · Retrieval limits
+
+- [x] Reuse verified document maps and invalidate them on change.
+- [x] Page long sections and preserve nested list items and table headers.
+- [x] Extend language coverage for list requests.
+- [x] Validate citation fidelity, boundaries and live answer regressions.
+
+### v1.7 verification
+
+- 71 Python tests and 10 frontend tests passed. The app built and deployed locally. No reindex was needed.
+- All 14 live hierarchy checks passed across Classic and Agentic. The 17 study checks and 4 evidence checks also passed.
+- French and Vietnamese Redis use-case requests returned the original document and all 11 examples through the live Agentic API. Pagination, nested items and cache invalidation were verified with generated test documents.
+- The cache is process-local. Language support covers selected phrases. Exact item checks measure extraction fidelity, not full semantic correctness.
+
+## v1.8 · Query understanding
+
+- [x] Resolve references in scoped chat history and request clarification when needed.
+- [x] Expand technical terms, classify intent and refine weak searches.
+- [x] Retrieve multipart evidence independently and verify coverage.
+- [x] Verify live queries and run regression suites. No translation pipeline.
+
+### v1.8 verification
+
+- 80 Python tests and 10 frontend tests passed. Spring tests, production web build and local Docker deployment succeeded.
+- Both modes resolved the third Redis use case using fresh evidence. Agentic returned a verbatim PECS Java example, answered JMM visibility, retrieved both JMM and PECS, and compared Redis and Kafka. An unsupported disadvantages follow-up abstained after an unrelated draft was found during preview.
+- All 14 hierarchy checks, 17 study checks and 4 evidence checks passed. The isolated Compose suite verified scoped follow-ups, clarification after changing collection, streaming, cancellation, backup, restore and persistence.
+- Reference resolution uses explicit patterns and bounded history. Term coverage is heuristic. No translation or reindex was introduced.

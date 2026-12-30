@@ -3,6 +3,7 @@ import re
 import unicodedata
 
 import rerank
+import hierarchy
 
 STOP = set("a an and are as at be by do does for from how i in is it of on or the to was what when where which who why with".split())
 
@@ -57,11 +58,12 @@ def explanation(topic, text, folder=""):
     if not topic or topic.split()[-1] not in normalize(text):
         return "", ""
     key = re.escape(topic)
-    noun = r"(?:the |an? )?" + key
+    noun = r"(?:the |an? )?(?:apache )?" + key
     expansion = r"(?:the )?(?:[\w-]+ ){1,8}\(" + key + r"\)"
     heading = ""
     fenced = False
-    for line in text.splitlines():
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
         if line.lstrip().startswith(("```", "~~~")):
             # A chunk may start inside a fence. A following heading resets it.
             fenced = not fenced
@@ -74,6 +76,14 @@ def explanation(topic, text, folder=""):
         if fenced or "](" in line or "|" in line or line.startswith(("#", "???")):
             continue
         line = re.sub(r"^(?:[-*] |\d+\. |A: )", "", line).strip()
+        # Join soft-wrapped definitions, without crossing a paragraph or Markdown boundary.
+        if re.match(noun + r" (?:is|are) ", normalize(line)):
+            for continuation in lines[i+1:i+4]:
+                if (re.search(r"[.!?](?:\s|$)", line) or not continuation.strip()
+                        or re.match(r"^\s*(?:[#>*~|`+-]|\d+[.)] )", continuation)
+                        or "|" in continuation or "](" in continuation):
+                    break
+                line += " " + continuation.strip()
         sentence = re.split(r"(?<=[.!?])\s+", line, maxsplit=1)[0]
         if not 20 <= len(sentence) <= 400 or not sentence.endswith("."):
             continue
@@ -102,11 +112,13 @@ def navigation(text):
     return text.count("](") >= 3 or text.count("--8<--") >= 3
 
 
-ACCEPTED = {"exact identifier", "definition", "glossary", "role", "semantic match"}
+ACCEPTED = {"section outline", "exact identifier", "definition", "glossary", "role", "semantic match"}
 
 
 def evidence(query, row):
     text = row["text"]
+    if row.get("structure") and hierarchy.request(query):
+        return "section outline"
     if matches_id(query, text):
         return "exact identifier"
     kind, _ = extract(query, row)

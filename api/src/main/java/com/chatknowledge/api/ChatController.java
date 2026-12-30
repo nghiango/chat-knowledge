@@ -95,8 +95,8 @@ class ChatController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     }
 
-    private String excerpt(String value) {
-        int length = Math.min(350, value.codePointCount(0, value.length()));
+    private String excerpt(String value, int limit) {
+        int length = Math.min(limit, value.codePointCount(0, value.length()));
         return value.substring(0, value.offsetByCodePoints(0, length));
     }
 
@@ -122,8 +122,8 @@ class ChatController {
         if (!turns.isEmpty()) {
             var recent = turns.subList(Math.max(0, turns.size() - 3), turns.size());
             payload.put("history", recent.stream().filter(t -> Objects.equals(t.collection(), collection)).map(turn -> Map.of(
-                    "query", excerpt(turn.query()),
-                    "answer", excerpt(Objects.toString(turn.result().answer(), "")))).toList());
+                    "query", excerpt(turn.query(), 350),
+                    "answer", excerpt(Objects.toString(turn.result().answer(), ""), 6000))).toList());
         }
         return rag.request(endpoint).timeout(Duration.ofSeconds(195))
                 .header("Content-Type", "application/json")

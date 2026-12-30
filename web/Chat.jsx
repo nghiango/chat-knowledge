@@ -6,7 +6,7 @@ import { ArrowUp, BookOpen, FileText, MessageSquare, Moon, PanelLeft, Pencil, Pl
   RefreshCw, Search as SearchIcon, Sun, Trash2, X, Activity, LibraryBig } from 'lucide-react'
 import Library from './Library.jsx'
 import Search from './Search.jsx'
-import Answer from './Answer.jsx'
+import Answer, { Passage } from './Answer.jsx'
 import Welcome from './Welcome.jsx'
 import './chat.css'
 
@@ -25,8 +25,9 @@ function Turn({ turn }) {
   const { answer, sources } = turn.result
   const source = sources[selected]
   return <article>
-    <div className="question">{turn.query}{turn.collection != null && <small>{turn.collection || 'Unfiled'}</small>}</div>
+    <div className="question"><Passage>{turn.query}</Passage>{turn.collection != null && <small>{turn.collection || 'Unfiled'}</small>}</div>
     <div className="reply">
+      {turn.result.status === 'clarification_needed' && <small>Clarification needed</small>}
       {answer ? <Answer>{answer}</Answer> : 'I couldn’t verify an answer from the selected documents. Check the search scope or try Search to inspect matching passages.'}
       {sources.map((item, i) => <button key={i} className="cite"
         aria-label={'Source ' + (i + 1) + ', ' + displayPath(item)} aria-expanded={i === selected}
@@ -36,7 +37,7 @@ function Turn({ turn }) {
     {source && <aside>
       <a href={'#doc-' + source.documentId}>{displayPath(source)}</a>
       <small>{citationLocation(source)}</small>
-      <div className="reply">{source.text}</div>
+      <div className="reply"><Passage>{source.text}</Passage></div>
     </aside>}
   </article>
 }

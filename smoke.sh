@@ -16,7 +16,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 start_api() {
-java -jar api/build/libs/api-1.4.0.jar --server.address=127.0.0.1 --server.port="$API_PORT" &
+java -jar api/build/libs/api-1.8.0.jar --server.address=127.0.0.1 --server.port="$API_PORT" &
 api=$!
 }
 start_api

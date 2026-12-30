@@ -1,3 +1,4 @@
+from collections import OrderedDict
 from functools import lru_cache
 import hashlib
 import json
@@ -13,6 +14,7 @@ import sqlite_vec
 
 import ranking
 import sections
+import hierarchy
 import runtime
 
 MODEL = runtime.EMBED_MODEL
@@ -20,6 +22,30 @@ WRITE_LOCK = Lock()
 MODELS = runtime.MODELS
 DIM, DATABASE = MODELS[MODEL]
 ROOT = Path(os.getenv("DOCUMENTS_DIR", Path.home() / ".chat-knowledge/documents"))
+
+
+# Bound the cache by source size as well as count. Do not retain raw JSON.
+_MAPS = OrderedDict()
+_MAP_LOCK = Lock()
+_MAP_BYTES = 16 * 1024 * 1024
+
+
+def remember(key, chunks, size):
+    doc = sections.Document(chunks)
+    doc.nodes = hierarchy.document_map(doc)
+    if size <= _MAP_BYTES:
+        with _MAP_LOCK:
+            _MAPS[key] = (size, doc)
+            while len(_MAPS) > 128 or sum(entry[0] for entry in _MAPS.values()) > _MAP_BYTES:
+                _MAPS.popitem(last=False)
+    return doc
+
+
+def forget(document):
+    with _MAP_LOCK:
+        for key in list(_MAPS):
+            if key[:2] == (ROOT, document):
+                del _MAPS[key]
 
 
 def embed(texts):
@@ -109,10 +135,15 @@ def index(document, data, *, require_source=False):
         rowids = dict(db.execute("SELECT chunk_index, rowid FROM vectors WHERE document_id=?", (document,)))
         db.executemany("INSERT INTO passages(rowid,body) VALUES (?,?)",
                        ((rowids[c["index"]], ranking.normalize(indexed_text(c))) for c in chunks))
+    forget(document)
+    name = ROOT / document / "name"
+    if name.is_file() and name.read_text(encoding="utf-8").lower().endswith(".md"):
+        remember((ROOT, document, revision), chunks, len(data))
     return status(document, revision)
 
 
 def remove(document):
+    forget(document)
     with WRITE_LOCK:
         stores = [name for _, name in MODELS.values() if (ROOT / name).is_file()]
         if not stores:
@@ -127,7 +158,7 @@ def remove(document):
             clear_document(db, document)
 
 
-def search(query, limit, *, hybrid=True, collection=None, diagnostics=False):
+def search(query, limit, *, hybrid=True, collection=None, diagnostics=False, expand=True):
     with closing(connect()) as db:
         # Filter before ranking so stale matches cannot displace valid results.
         db.execute("CREATE TEMP TABLE sources(id TEXT PRIMARY KEY, revision TEXT, name TEXT, folder TEXT)")
@@ -152,6 +183,10 @@ def search(query, limit, *, hybrid=True, collection=None, diagnostics=False):
             db.execute("INSERT INTO sources VALUES (?, ?, ?, ?)", (document, digest.hexdigest(), name, relative))
         if not db.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
             return []
+        terms = hierarchy.request(query) if hybrid and expand else set()
+        page = hierarchy.page_number(query) if terms else 1
+        if terms:
+            query = hierarchy.PAGE.sub("", query.strip())
         vector = query_vector(MODEL, query)
         db.row_factory = sqlite3.Row
         rows = db.execute("""
@@ -167,26 +202,91 @@ def search(query, limit, *, hybrid=True, collection=None, diagnostics=False):
         if not hybrid:
             return candidates
         hits = ranking.hybrid(db, candidates, query, limit, ids, diagnostics=diagnostics)
-        return contextualize(db, hits, query)
+        documents = {}
+        results = contextualize(db, hits, query, documents, expand)
+        if terms:
+            outline = find_outline(db, candidates, terms, diagnostics, documents, page)
+            if outline:
+                results = [outline] + [h for h in results if (h["documentId"], h["chunkIndex"]) !=
+                                       (outline["documentId"], outline["chunkIndex"])]
+            elif page > 1:
+                return []
+        return results[:limit]
 
 
-def contextualize(db, hits, query):
-    documents = {}
+def find_outline(db, candidates, terms, diagnostics, documents, page):
+    # Only examine verified Markdown candidates from the selected collection.
+    checked = set()
+    best, score = None, 0
+    by_chunk = {(h["documentId"], h["chunkIndex"]): (i, h) for i, h in enumerate(candidates, 1)}
+    for row in candidates:
+        key = row["documentId"]
+        if key in checked or not row["filename"].lower().endswith(".md"):
+            continue
+        if key not in documents and not any(
+                hierarchy.words(hierarchy.canonical(line)) & terms for line in row["text"].splitlines()
+                if line.lstrip().startswith("#")):
+            continue
+        checked.add(key)
+        doc = documents[key] if key in documents else current_document(db, key)
+        if not doc:
+            continue
+        for node in doc.nodes:
+            strength = hierarchy.match_score(node, terms)
+            if strength <= score:
+                continue
+            hit = hierarchy.structured_hit(doc, node, row)
+            if not hit:
+                continue
+            original = by_chunk.get((key, hit["chunkIndex"]))
+            if not original:
+                continue
+            # Select the same section on every page, even when a weaker match is longer.
+            score, best = strength, None
+            if page > hit["sectionPages"]:
+                if score == 3:
+                    return None
+                continue
+            if page > 1:
+                hit = hierarchy.structured_hit(doc, node, row, page)
+            rank, anchor = original
+            hit.update(score=anchor["score"], page=anchor["page"])
+            best = hit
+            if diagnostics:
+                hit["ranking"] = dict(vectorRank=rank, keywordRank=None, navigation=False,
+                                      evidence="section outline", eligible=True)
+            if score == 3:
+                return best
+    return best
+
+
+def current_document(db, key):
+    # sources contains only current files hashed during this scoped search.
+    revision = db.execute("SELECT revision FROM sources WHERE id=?", (key,)).fetchone()[0]
+    cache_key = (ROOT, key, revision)
+    with _MAP_LOCK:
+        if cache_key in _MAPS:
+            _MAPS.move_to_end(cache_key)
+            return _MAPS[cache_key][1]
+    try:
+        data = (ROOT / key / "chunks.json").read_bytes()
+    except FileNotFoundError:
+        return None
+    if hashlib.sha256(data).hexdigest() == revision:
+        return remember(cache_key, json.loads(data), len(data))
+
+
+def contextualize(db, hits, query, documents, expand):
     results = []
     words = set(ranking.terms(query))
     for hit in hits:
         if hit["filename"].lower().endswith(".md"):
             key = hit["documentId"]
             if key not in documents:
-                try:
-                    data = (ROOT / key / "chunks.json").read_bytes()
-                except FileNotFoundError:
-                    continue
-                revision = db.execute("SELECT revision FROM sources WHERE id=?", (key,)).fetchone()[0]
-                if hashlib.sha256(data).hexdigest() != revision:
-                    continue
-                documents[key] = sections.Document(json.loads(data))
+                documents[key] = current_document(db, key)
             doc = documents[key]
+            if not doc:
+                continue
             index = hit["chunkIndex"]
             _, snippet = ranking.extract(query, hit)
             path, text, first, last = doc.locate(index, words, snippet.split("\n")[-1])
@@ -195,6 +295,8 @@ def contextualize(db, hits, query):
             if path and text.strip() and not ranking.subject(query) and not ranking.identifiers(query):
                 hit["text"] = text
                 hit["contextStart"], hit["contextEnd"] = first, last
+                if expand:
+                    hierarchy.enrich(doc, doc.nodes, hit, words)
                 if "ranking" in hit:
                     reason = ranking.evidence(query, hit)
                     hit["ranking"].update(evidence=reason, eligible=reason in ranking.ACCEPTED)

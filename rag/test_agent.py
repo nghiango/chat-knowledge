@@ -10,6 +10,32 @@ def hit(text):
 @patch("agent.vectors.search")
 @patch("agent.decide")
 class AgentTests(unittest.TestCase):
+    def test_planning_depth_and_context(self, decide, search):
+        search.return_value = [dict(hit("The queue supports both operations."),
+                                    section="Queue", relatedSections=["Read", "Write"])]
+        for query, depth, expand in [("Queue features", 18, True),
+                                     ("Why use both read and write?", 12, False)]:
+            decide.side_effect = [dict(query=""), dict(answer="", citations=[], next_query="")]
+            agent.answer(query, 5)
+            self.assertEqual(search.call_args_list[0].args[1], depth)
+            self.assertEqual(search.call_args_list[0].kwargs["expand"], expand)
+            found = decide.call_args_list[0].args[1]["found"]
+            if expand:
+                self.assertEqual(found[0]["nearby"], ["Read", "Write"])
+            else:
+                self.assertEqual(found, ["Queue"])
+            search.reset_mock()
+            decide.reset_mock()
+
+    def test_unverified_rewrite_preserves_reviewed_answer(self, decide, search):
+        search.return_value = [hit("Membership is free.")]
+        decide.side_effect = [dict(query="membership"), dict(answer="Membership is free.", citations=[1]),
+                              dict(supported=True, complete=True, readable=False),
+                              dict(answer="Membership costs 99 dollars.", citations=[1])]
+        result = agent.answer("How much is membership?", 5)
+        self.assertEqual(result["answer"], "Membership is free.")
+        self.assertEqual(decide.call_count, 4)
+
     def test_reviewer_requests_more_evidence(self, decide, search):
         search.side_effect = [[hit("The library opens at 9 am.")],
                               [hit("The library closes at 6 pm.")],
@@ -64,6 +90,8 @@ class AgentTests(unittest.TestCase):
         result = agent.answer("Compare Stack and Queue", 5, collection="CS")
         self.assertEqual(result["searches"], 3)
         self.assertEqual(len(result["sources"]), 2)
+        self.assertIn("- **Stack**", result["answer"])
+        self.assertIn("- **Queue**", result["answer"])
         self.assertTrue(all(c.kwargs["collection"] == "CS" for c in search.call_args_list))
         decide.assert_not_called()
 

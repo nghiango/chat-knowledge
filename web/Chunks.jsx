@@ -1,3 +1,4 @@
+import { Passage } from './Answer.jsx'
 import VectorIndex from './VectorIndex.jsx'
 import React, { useState } from 'react'
 
@@ -47,7 +48,7 @@ export default function Chunks({ item, processAndIndex }) {
     <div aria-live="polite">
       Chunk {position + 1} of {chunks.length}{chunk.page && ' · Page ' + chunk.page}
       {chunk.section && <small>{chunk.section}</small>}
-      <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{chunk.text}</pre>
+      <Passage>{chunk.text}</Passage>
     </div>
     <button disabled={!position} onClick={() => setPosition(position - 1)}>Previous</button>{' '}
     <button disabled={position === chunks.length - 1} onClick={() => setPosition(position + 1)}>Next</button>{' '}
