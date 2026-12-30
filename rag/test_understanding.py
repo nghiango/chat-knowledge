@@ -59,13 +59,15 @@ class UnderstandingTests(unittest.TestCase):
             self.assertEqual(len(result["sources"]), 2)
             self.assertTrue(all(c.kwargs["collection"] == "docs" for c in search.call_args_list))
 
-    def test_parts_require_both_subjects(self):
+    def test_missing_independent_subject_is_disclosed(self):
         first = dict(text="Stack is a last-in first-out data structure.", score=.7)
         second = dict(text="Queue is a first-in first-out data structure.", score=.7)
-        for row, expected in [(second, "answered"), (first, "insufficient_evidence")]:
+        for row, missing in [(second, []), (first, ["what is Queue"])]:
             with patch("vectors.search", side_effect=[[first], [row]]) as search:
                 result = agent.answer("What is Stack and what is Queue?", 5)
-                self.assertEqual(result["status"], expected)
+                self.assertEqual(result["status"], "answered")
+                self.assertEqual(result["verification"]["missing"], missing)
+                self.assertEqual(result["verification"]["partial"], bool(missing))
                 self.assertEqual(search.call_count, 2)
 
     def test_model_intent_and_weak_retrieval(self):

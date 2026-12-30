@@ -26,6 +26,9 @@ def order(query, rows):
             scores[i] = score
         if len(results) != len(rows) or set(scores) != set(range(len(rows))):
             raise ValueError()
+        for i, row in enumerate(rows):
+            if "scores" in row:
+                row["scores"]["reranker"] = scores[i]
         return [rows[i] for i in sorted(range(len(rows)), key=scores.get, reverse=True)]
     except (OSError, HTTPException, ValueError, TypeError, KeyError, OverflowError):
         logging.warning("Reranker unavailable or invalid response, retaining hybrid ranking")

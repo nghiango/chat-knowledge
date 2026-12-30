@@ -1,0 +1,6 @@
+FROM python:3.13-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt onnxruntime==1.23.2 tokenizers==0.22.1
+COPY *.py ./
+USER 10001:10001

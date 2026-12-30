@@ -1,18 +1,24 @@
 """A bounded retrieve, plan, synthesize and review loop over the selected library."""
 import json
+import os
 import re
 from time import monotonic
 from urllib.request import Request, urlopen
 
 import answers
+import claims
 import presentation
 import hierarchy
 import understanding
+import retrieval as selection
+import diagnostics
 import ranking
 import runtime
 import vectors
 
-MAX_SEARCHES = 3
+MAX_SEARCHES = int(os.getenv("AGENT_MAX_SEARCHES", "6"))
+if not 1 <= MAX_SEARCHES <= 6:
+    raise ValueError("AGENT_MAX_SEARCHES must be between 1 and 6")
 TEXT = {"type": "string"}
 FLAG = {"type": "boolean"}
 
@@ -78,8 +84,9 @@ def excerpts(question, hit):
 
 
 def evidence_cards(question, pool):
-    return [dict(id=i, section=hit.get("section", "")[-120:], text=excerpts(question, hit))
-            for i, hit in enumerate(pool, 1)]
+    texts = selection.budget([excerpts(question, hit) for hit in pool])
+    return [dict(id=i, section=hit.get("section", "")[-120:], text=text)
+            for i, (hit, text) in enumerate(zip(pool, texts), 1)]
 
 
 def resolve(candidate, cards, pool):
@@ -96,11 +103,9 @@ def resolve(candidate, cards, pool):
     for card, hit in zip(selected, sources):
         if any(line not in hit["text"] for line in card["text"].splitlines()):
             return None, []
-    def numbers(value):
-        return set(re.findall(r"\d+(?:[.,:]\d+)*", ranking.normalize(value)))
-
     text = presentation.clean(text)
-    if not text or numbers(text) - numbers(" ".join(c["text"] for c in selected)):
+    if not text or not any(claims.numbers(unit) <= claims.numbers(" ".join(c["text"] for c in selected))
+                           for unit in claims.units(text)):
         return None, []
     return dict(status="answered", answer=text.strip(), sources=sources), selected
 
@@ -121,37 +126,119 @@ def alternative(question, proposed, searches):
     return ""
 
 
-def answer(query, limit, history=None, collection=None, publish=None):
+def heading_summary(query, hits):
+    """Use an explicitly emphasized summary only under the matching question heading."""
+    topic = ranking.subject(query)
+    if not topic or presentation.format_instruction(query) or presentation.detailed(query):
+        return None
+    names = [topic] + [key for key, value in understanding.ALIASES.items() if value.casefold() == topic]
+    heading = re.compile(r"(?:what (?:is|are) " + re.escape(topic) + r"|how (?:does|do) "
+                         + re.escape(topic) + r" (?:actually )?work)\??", re.I)
+    statement = re.compile(r"(?m)^[ \t]*[-*] [*]{2}((?:" + "|".join(map(re.escape, names))
+                           + r") [a-z]+s [^*\n]{12,350}\.)[*]{2} *$", re.I)
+    for hit in hits:
+        if not heading.fullmatch(hit.get("section", "").split(" › ")[-1].strip()):
+            continue
+        match = statement.search(hit["text"])
+        if match:
+            return answers.verify(dict(supported=True, answer=match[1], quotes=[match[1]]), [hit])
+
+
+def strategy(query, parts, comparison, broad):
+    if parts:
+        return "Multiple questions", len(parts) + 1
+    if comparison:
+        return "Comparison", 4
+    if broad:
+        return "Section overview", 3
+    if ranking.subject(query):
+        return "Definition", 2
+    if re.match(r"^(why|how)\b", query, re.I) or len(concepts(query)) >= 6:
+        return "Explanation", 4
+    return "Focused search", 3
+
+
+def gap_query(question, pool, searches):
+    """Keep a topic anchor when targeting terms absent from all eligible passages."""
+    signals = diagnostics.assess(question, pool)
+    if signals["missingParts"]:
+        return alternative(question, signals["missingParts"][0], searches)
+    missing = set(signals["missingTerms"])
+    words = ranking.terms(question)
+    anchors = [w for w in words if w not in missing]
+    if not missing or not anchors or ranking.identifiers(question):
+        return ""
+    phrase = " ".join(anchors[:1] + [w for w in words if w in missing][:4])
+    return alternative(question, phrase, searches)
+
+
+def answer(query, limit, history=None, collection=None, publish=None, *, trace=None, search_budget=None):
     query, retrieval, history, topic, clarification = answers.prepare(query, history)
     if clarification:
         return dict(clarification, mode="agentic", searches=0)
+    comparison = understanding.pair(query)
+    parts = understanding.parts(query) if not history and not comparison else []
+    broad = bool(hierarchy.request(query))
+    strategy_name, automatic = strategy(query, parts, comparison, broad)
+    budget = min(MAX_SEARCHES, search_budget or automatic)
+    plan_info = dict(strategy=strategy_name, budget=budget, automatic=search_budget is None)
+    if trace:
+        trace.plan = plan_info
+    stop = "Evidence was insufficient"
     pool, searches, seen = [], [], set()
     deadline = monotonic() + 145
-    broad = bool(hierarchy.request(query))
     breadth = 8 if broad else 5
     # Keep the focused excerpts for mechanism questions, including comparisons.
     expand = broad or not re.match(r"^(why|how)\b", query, re.I)
 
     def emit(stage):
         if publish:
-            publish(dict(type="agent", stage=stage, searches=len(searches)))
+            publish(dict(type="agent", stage=stage, searches=len(searches), budget=budget, strategy=strategy_name))
+
+    def verify_claims(result, cards, single_review=False):
+        def judge(unit, evidence):
+            emit("claims")
+            return decide("Check this claim independently. Every detail must follow from the evidence. "
+                          "Reject contradictions, unsupported details and misleading omissions. "
+                          "Return supported and the smallest set of supporting passage numbers starting at 1.",
+                          dict(question=query, claim=unit, evidence=[
+                              dict(id=i, text=c["text"]) for i, c in enumerate(evidence, 1)]),
+                          {"supported": FLAG, "citations": dict(type="array", items=dict(type="integer"),
+                                                              maxItems=3)}, deadline)
+        return claims.check(result, cards, judge, single_review=single_review)
 
     def finish(result=None):
         if not result:
             result = dict(status="insufficient_evidence", answer=None, sources=[])
+        if result["status"] == "answered":
+            if "verification" not in result:
+                result = claims.extracted(result)
+            plan_info["stop"] = ("Partial answer" if result["verification"]["partial"]
+                                 else "Cited answer accepted")
+        elif monotonic() >= deadline:
+            plan_info["stop"] = "Time limit reached"
+        elif len(searches) >= budget:
+            plan_info["stop"] = "Search limit reached"
+        else:
+            plan_info["stop"] = stop
         return dict(result, mode="agentic", searches=len(searches))
 
-    def search(phrase):
+    def search(phrase, purpose="Initial retrieval"):
+        nonlocal stop
+        stop = "No distinct follow-up query"
         if not isinstance(phrase, str) or not phrase.strip():
             return False
         phrase = phrase.strip()[:2000]
-        if (ranking.normalize(phrase) in searches or len(searches) >= MAX_SEARCHES
+        if (ranking.normalize(phrase) in searches or len(searches) >= budget
                 or monotonic() >= deadline):
             return False
         searches.append(ranking.normalize(phrase))
         emit("search")
+        # A planner rewrite is already an alternative. Keep it independent so it
+        # can contribute evidence that the initial rank fusion missed.
         hits = vectors.search(phrase, max(2 * breadth + 2, limit), collection=collection,
-                              expand=expand)
+                              expand=expand, stages=None if len(searches) == 1 else set())
+        candidates = hits
         if topic:
             hits = [h for h in hits if understanding.matches_focus(topic, query, h)]
             hits.sort(key=lambda h: bool(understanding.code_excerpt(query, topic, [h])), reverse=True)
@@ -166,44 +253,59 @@ def answer(query, limit, history=None, collection=None, publish=None):
             pool.append(hit)
             if len(pool) - before >= min(limit, breadth):
                 break
+        if trace:
+            trace.record(phrase, candidates, pool[before:])
+            trace.attempts[-1]["purpose"] = purpose
+        stop = "No new eligible passages" if len(pool) == before else "Evidence was insufficient"
         return bool(hits)
 
-    comparison = understanding.pair(query)
-    parts = understanding.parts(query) if not history and not comparison else []
     required = []
     if parts:
         emit("plan")
-        extracts = []
+        extracts, missing = [], []
+        # Reserve an initial pass for each part before spending spare passes on gaps.
         for part in parts:
-            if not search(part):
-                return finish()
+            if len(searches) >= budget:
+                break
+            search(part, "Question component")
+        for part in parts:
             relevant = [hit for hit in pool if understanding.coverage(part, [hit]) >= .5]
             if not relevant:
-                return finish()
+                expanded = understanding.ALIASES.get(ranking.subject(part), understanding.expand(part))
+                retry = alternative(part, expanded, searches)
+                if retry and search(retry, "Missing question component"):
+                    relevant = [hit for hit in pool if understanding.coverage(part, [hit]) >= .5]
+            if not relevant:
+                missing.append(part)
+                extracts.append(None)
+                continue
             relevant.sort(key=lambda h: (bool(h.get("structure")), relevance(part, h)), reverse=True)
             required.append(relevant[0])
             extracts.append(answers.direct_answer(part, relevant, None))
-        if all(extracts):
-            sources = []
-            for result in extracts:
-                for source in result["sources"]:
-                    if source not in sources:
-                        sources.append(source)
-            return finish(dict(status="answered", answer="\n\n".join(x["answer"] for x in extracts),
-                               sources=sources))
-    elif not search(retrieval):
+        if missing or all(extracts):
+            available = [item for item in extracts if item]
+            if missing:
+                missing = [part for part, item in zip(parts, extracts) if not item]
+            return finish(claims.combine(available, missing))
+    elif not search(retrieval) and not comparison:
         return finish()
     if pool and not comparison and not parts:
         direct = answers.follow_example(query, topic, pool) or answers.direct_answer(query, pool, history)
         if direct:
             return finish(direct)
         if ranking.subject(query) and not history:
+            summary = heading_summary(query, pool)
+            if summary:
+                return finish(summary)
             emit("synthesize")
             try:
-                proposal = answers.generate(query, pool, None, None)
-                verified = answers.verify(proposal, pool)
+                supplied = answers.bounded(pool)
+                proposal = answers.generate(query, supplied, None, None)
+                verified = answers.verify(proposal, supplied)
                 if verified:
-                    return finish(verified)
+                    checked = verify_claims(verified, verified["sources"])
+                    if checked:
+                        return finish(checked)
             except ValueError:
                 pass
     if comparison and not history:
@@ -211,7 +313,8 @@ def answer(query, limit, history=None, collection=None, publish=None):
         facts, sources = [], []
         for term in comparison:
             phrase = "What is " + term + "?"
-            search(phrase)
+            if not any(ranking.extract(phrase, h)[0] in ("definition", "glossary") for h in pool):
+                search(phrase, "Missing comparison definition")
             for hit in pool:
                 kind, sentence = ranking.extract(phrase, hit)
                 if kind in ("definition", "glossary"):
@@ -225,7 +328,7 @@ def answer(query, limit, history=None, collection=None, publish=None):
                 return finish(paired)
     context = dict(question=query, history=history or [])
     intent = None
-    if len(searches) < MAX_SEARCHES and not parts:
+    if len(searches) < budget and not parts and not comparison:
         emit("plan")
         try:
             found = [c["section"] or c["text"][:80] for c in evidence_cards(query, pool)]
@@ -247,9 +350,14 @@ def answer(query, limit, history=None, collection=None, publish=None):
         except (ValueError, KeyError, TypeError, OSError):
             plan = {"query": query}
         proposed = plan.get("query")
-        if not proposed and understanding.coverage(query, pool) < .5:
-            proposed = understanding.expand(query)
-        search(alternative(query, proposed, searches))
+        signals = diagnostics.assess(query, pool)
+        if not proposed and signals["level"] != "high":
+            proposed = (signals["missingParts"] or [understanding.expand(query)])[0]
+        rewrite = alternative(query, proposed, searches)
+        if rewrite:
+            search(rewrite, "Planner refinement")
+    if comparison and any(understanding.coverage(term, pool) < .5 for term in comparison):
+        return finish()
     approved = None
     revision = ""
     while pool and monotonic() < deadline:
@@ -258,6 +366,9 @@ def answer(query, limit, history=None, collection=None, publish=None):
             pool.sort(key=lambda hit: hit not in required)
         cards = evidence_cards(query, pool[:breadth+1])
         emit("synthesize")
+        if trace:
+            trace.stage = "generation"
+        result = None
         try:
             style = presentation.prompt(query, intent) + revision
             candidate = decide(f"Answer ONLY the original question. {style} "
@@ -269,8 +380,15 @@ def answer(query, limit, history=None, collection=None, publish=None):
                                                                 maxItems=3), "next_query": TEXT}, deadline)
             result, cited = resolve(candidate, cards, pool)
             next_query = candidate.get("next_query")
-            if result and parts and any(understanding.coverage(part, cited) < .5 for part in parts):
+            if result and any(understanding.coverage(part, cited) < .5 for part in (comparison or parts)):
                 result = None
+            if result:
+                if trace:
+                    trace.stage = "verification"
+                checked = verify_claims(result, cited, single_review=True)
+                if checked:
+                    cited = [c for c, h in zip(cited, result["sources"]) if h in checked["sources"]]
+                result = checked
             if result:
                 emit("review")
                 review = decide("Check whether every claim is supported by the cited excerpts and the answer "
@@ -280,7 +398,10 @@ def answer(query, limit, history=None, collection=None, publish=None):
                                 "Judge readability separately from factual support.",
                                 dict(context, answer=result["answer"], evidence=cited),
                                 {"supported": FLAG, "complete": FLAG, "readable": FLAG, "query": TEXT}, deadline)
-                if review.get("supported") is True and review.get("complete") is True:
+                if review.get("supported") is True and result["verification"]["partial"]:
+                    if not comparison and not parts:
+                        return finish(result)
+                elif review.get("supported") is True and review.get("complete") is True:
                     if review.get("readable") is False and not revision and deadline - monotonic() > 70:
                         approved = result
                         revision = " Rewrite clearly with short distinct points and complete sentences."
@@ -297,6 +418,13 @@ def answer(query, limit, history=None, collection=None, publish=None):
         if approved:
             return finish(approved)
         previous = len(pool)
-        if not search(alternative(query, next_query, searches)) or len(pool) == previous:
+        retry = alternative(query, next_query, searches)
+        purpose = "Review requested evidence" if result else "Draft missing evidence"
+        if not retry:
+            retry = gap_query(query, pool, searches)
+            purpose = "Uncovered terms"
+        if not search(retry, purpose) or len(pool) == previous:
             break
+        # Reserve one card for the strongest new passage on the next review.
+        required = required[:len(parts)] + [max(pool[previous:], key=lambda h: relevance(query, h))]
     return finish(approved)

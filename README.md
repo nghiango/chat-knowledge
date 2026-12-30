@@ -1,6 +1,6 @@
 # Chat Knowledge
 
-## v1.8.0 · Docker Desktop quick start
+## v1.13.0 · Docker Desktop quick start
 
 Chat Knowledge is a single-user local RAG workspace. See the [release notes](RELEASE_NOTES.md)
 for upgrade, recovery and validation details. Keep services on loopback.
@@ -41,6 +41,111 @@ Nginx forwards /api traffic without response buffering. Spring and Python share
 a separate library from the native ~/.chat-knowledge directory. Existing native
 documents and chats are left untouched. Do not run two writers against the same SQLite files.
 
+### Advanced retrieval in v1.10
+
+Start with `make`. Existing indexes gain a SQLite glossary automatically when
+opened. No document reprocessing, embedding change or external API is required.
+Search for `JMM visibility` and open **Why this ranked** to inspect the alternative
+phrase, source chunk, fusion contribution and document bonus when available.
+
+The default `RETRIEVAL_STAGES=auto` selects the combined stages for short topic
+queries with two to eight significant terms. It bypasses standalone definitions,
+common question prefixes, exact mixed identifiers and multiline history. Agentic
+uses the stages only on the first retrieval so later planner searches remain
+independent. A retrieval attempt can include one additional embedding and rank
+list. Each fused pass counts as one logical search.
+
+For a controlled comparison, set `RETRIEVAL_STAGES=` in `.env` for the v1.9 ranking
+path or choose a comma-separated subset of the following stages. Run `make` again
+after changing the setting.
+
+| Stage | Behavior |
+|---|---|
+| `multi` | Fuse the original hybrid ranking with one glossary expansion or shortened question. Reciprocal rank weights are 1 and 0.7 with offset 10. |
+| `documents` | Add 12% of the total from each document’s three strongest candidate scores. |
+| `dedup` | Keep the earlier passage for pairs with embedding cosine at least 0.965 and word-set similarity at least 0.8, subject to checks for quantities, inline code and negation. |
+
+Glossary discovery looks for explicit acronym and initial-letter pairs in indexed
+text. Each entry records its document, revision and chunk. The current collection
+and revision filter apply before resolving an acronym. Ambiguous expansions are
+skipped. Reindexing replaces glossary entries and deleting a document removes
+them. Initials and occurrence counts are heuristics. Verify the linked passage
+when an expansion looks unexpected.
+
+For model generation, short excerpts keep their space and longer passages share
+the remaining budget of approximately 4,200 evidence tokens. This estimate uses
+the local parser and excludes model instructions, question, metadata and history.
+Direct extracts do not use this generation budget.
+
+#### Comparing retrieval options
+
+| Command | What it measures |
+|---|---|
+| `make evaluate-advanced` | Compare baseline, auto, individual stages and their combination on 36 study questions. |
+| `make evaluate-cross` | Run the same comparison with an additional CPU MiniLM cross-encoder pass. |
+| `make evaluate-embeddings` | Compare the two supported Ollama embedding models on temporary fixture indexes. Both models must already be installed. |
+
+The first two commands write `reports/advanced.json`. They use the active study
+index and check for expected phrases in a single passage among the first ten.
+They do not generate answers, save chats or measure complete factual accuracy.
+The cross-encoder command builds a separate benchmark image and downloads
+checksum-verified files for the quantized
+[MiniLM cross-encoder](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L-6-v2)
+to `.models/miniLM` on first use. Inference runs locally. This benchmark does
+not change the app’s optional reranking endpoint.
+
+### Retrieval diagnostics in v1.9
+
+Expand **Retrieval confidence** under a new chat turn or an Ask result. The panel
+shows the question terms found in evidence, missing terms and subquestions,
+heading matches, repeated terms across documents, and each search phrase with
+its candidate and selection counts. Older saved turns have no trace. Chat traces
+are saved locally with the turn. The first line of each search phrase is limited
+to 240 characters. It may include resolved topics from conversation history.
+
+API clients can send `"diagnostics": true` to `POST /api/ask`. Chat requests
+enable diagnostics automatically. The summary uses final cited passages on success
+and selected passages on abstention. Attempt coverage uses the original question
+and newly selected passages. Follow-ups and synonyms can therefore have low word
+overlap even when a retrieval is useful. Repeated terms do not prove agreement.
+
+| Level | Retrieval signal |
+|---|---|
+| Low | No selected evidence, an uncovered question part, or weak overlap and cosine |
+| Medium | At least 50% term coverage or cosine at least 0.4, below the high tier |
+| High | Definition, glossary, exact identifier or outline match, or at least 80% term coverage with cosine at least 0.5 |
+
+Missing parts take precedence. These levels estimate retrieval relevance only.
+The agent can refine an incomplete search when its planner provides no new phrase.
+Existing evidence checks and search limits still apply. Outcome labels describe
+where processing stopped. A missing result alone cannot diagnose a parsing or
+indexing failure.
+
+**Why this ranked** in Search shows contributions to the hybrid score before
+optional reranking. Exact identifiers and extracted definitions have separate
+priority. A promoted section shows its heading match instead of a blended score.
+
+#### Repeatable regression report
+
+Run `make evaluate-report` with Docker and Ollama running. It writes
+`reports/latest.json` using a temporary 16-document index and fixed evidence
+fixtures. It does not search your personal documents or save test chats.
+The command fails if a measured hybrid metric falls below the all-minilm
+v1.8 baseline or a fixed answer check fails. Other embedding models report raw
+metrics without that baseline gate.
+
+| Method | Top 1 | Recall@5 | Recall@10 | MRR |
+|---|---:|---:|---:|---:|
+| v1.8 cosine | 90% | 100% | 100% | 0.950 |
+| v1.8 hybrid | 95% | 100% | 100% | 0.975 |
+
+Each of 20 questions has one target document. Recall is the fraction with that
+target in the first K results. MRR averages reciprocal ranks with zero for misses.
+For each answer mode, two supported questions check the expected phrase and
+source, and two unsupported questions check abstention. These are narrow proxies
+for relevance, citation correctness and support. The fixture scores cannot
+establish general faithfulness or correctness of all generated claims.
+
 ### Query understanding in v1.8
 
 In a chat, ask “Redis use cases” and then “Explain the third one”. Both modes
@@ -52,7 +157,7 @@ can ask for clarification. Restate the question with the topic you mean.
 
 Agentic mode supports “Redis vs Kafka” and two or three independent questions,
 such as “What is JMM? What is PECS?”. It reserves evidence for each part within
-the existing three-search budget. Use explicit question boundaries. Implicit
+the active search budget. Use explicit question boundaries. Implicit
 dependencies can be missed. Classic retains its single search.
 
 Both modes can expand technical shorthand such as “JMM visibility”. On less
@@ -97,7 +202,7 @@ a table with its header. For broad list queries the planner can use nearby secti
 names to refine a search. Agentic “why” and “how” questions keep focused excerpts
 to avoid introducing unrelated sections into explanations.
 The agent considers up to 18 initial candidates for broad lists and 12 for ordinary
-questions with default settings. The three-search limit still applies.
+questions with default settings.
 
 Pages normally contain up to 40 complete items or 4,800 characters, including
 repeated table headers. Indented continuations and nested items stay with their
@@ -145,7 +250,56 @@ can request another search. The service checks passage references and numbers
 before returning a synthesized answer. A model can still approve a mistake,
 especially with ambiguous terminology. Review the cited passages.
 
-Each turn allows at most three searches. Repeated searches or missing evidence
+### Claim evidence in v1.13
+
+In Agentic chat or Search → Ask, expand **Evidence by claim**. Each entry
+links to the supporting passages in that answer. A **Partial answer** notice
+lists unanswered independent questions or counts omitted statements. Try
+“What is JMM? What is NonexistentConceptZXQ?” against Java notes.
+
+Direct excerpts use the existing source checks. Generated prose is split at
+sentence and line boundaries. Bullets, tables, inline-code lines and fenced
+blocks are checked as units to preserve their formatting. Exact matches use
+the cited text. The local model reviews paraphrases against cited evidence,
+with up to eight additional review calls per draft. A single generated unit
+uses the existing answer review. Citation indices and numeric values must
+match the selected evidence. If no claim survives, the agent can retry
+within its search budget or return insufficient evidence. Comparisons still
+require both sides. Classic retains its existing verification behavior.
+
+The API keeps `status: answered` for useful partial results. Check
+`verification.partial`, `verification.removed` and `verification.missing`.
+Each entry in `verification.claims` has text, a method (extract or review)
+and one-based citation positions in the final sources array. Saved chats
+from earlier releases may lack this field.
+
+Reviews can add latency, reject valid paraphrases or miss unsupported details
+within compound statements. A matching quote can also be misleading outside
+its context. Inspect the source before relying on a claim.
+
+### Adaptive search in v1.12
+
+In Agentic chat, choose **Auto** or **Max 1** through **Max 6**. The selection
+applies to subsequent messages until changed or the page reloads. Ask on the
+Search page uses Auto. Set `AGENT_MAX_SEARCHES` in `.env` to cap all agentic
+requests at 1–6 searches (default 6), then run `make`. A search counts one
+retrieval pass, which may internally combine rankings. Model calls are separate.
+
+| Auto strategy | Maximum passes |
+| --- | ---: |
+| Short definition | 2 |
+| Focused question or section overview | 3 |
+| Comparison or complex explanation | 4 |
+| Two or three explicit questions | One per question plus one retry |
+
+A matching definition can finish in one pass. Comparisons look for missing
+definitions in the current scope. Multiple questions share a pool of evidence.
+The agent can reserve a passage from a follow-up search for the next draft.
+Expand **Retrieval confidence** to inspect the strategy, effective limit, search
+purposes, new passage counts and stopping reason. A low cap can leave part of
+a question unanswered. More searches can take longer and cannot guarantee accuracy.
+
+Repeated searches or missing evidence
 can end the loop early. Agentic turns stream progress updates and show the
 search count after completion. Only a final result is saved. This mode can
 take longer because it can make multiple calls to Ollama. It uses your existing
@@ -154,8 +308,11 @@ the agent. Existing optional reranker settings still apply.
 
 API clients can send `"mode":"agentic"` or `"mode":"classic"` to
 `POST /api/ask` or either chat message endpoint. Omitted mode uses Classic
-for compatibility. Agentic results add `mode` and `searches`. Streaming emits
-`agent` events with `stage` and `searches` before the final chat.
+for compatibility. Optionally include `"searchBudget":4` in an agentic request
+to override Auto within the server cap. Agentic results add `mode` and `searches`.
+With diagnostics enabled, `diagnostics.plan` records the strategy and outcome
+for turns that reach retrieval. Streaming emits `agent` events with `stage`,
+`searches`, `strategy` and `budget` before the final chat.
 
 Run `make evaluate-agent` against a running Compose Java study library to test
 two supported and two unsupported fixture questions, the 13 existing study checks,
@@ -494,14 +651,29 @@ Spring stores plain JSON under `DOCUMENTS_DIR/chats/` (default
 cited text. Keep this single-user app local. Saved sources are snapshots and can
 differ from the current index. All conversations share the same document library.
 
-Follow-up cues in English, Spanish, French, Japanese and Chinese use up to three recent
-turns in the same scope. Spring sends up to 350 characters per question and 6,000
-per answer for resolving list references. General model history is limited to
-350 characters per field. This heuristic
-can miss references. Mixed letter-and-digit IDs bypass context expansion. Each reply still requires fresh evidence from the index.
+### Conversation memory in v1.11
+
+Open **Chat memory** in the chat header to inspect the active topic and a chronological
+summary (newest first). Expand an entry to see detected entities, list or table labels
+and code identifiers. **Reset memory for this scope** starts a new context and keeps
+the transcript, citations and older metadata on disk. Delete the chat to remove its file.
+
+Try “Redis use cases”, switch to “What is JMM?”, then ask “Back to Redis, explain the
+second one”. “Explain that code” uses the last recognized fenced example. Include a
+topic name when multiple lists or snippets could match. Detection uses patterns and
+can miss ambiguous references. Each answer still requires fresh retrieval.
+
+Spring considers up to 16 cited turns per chat and scope, trimming older entries to
+fit the 120,000-byte request budget. All documents, Unfiled and named collections
+have independent contexts. Each entry requires matching document content, chunks
+and collection. Older chats remain readable and start building memory on their
+next cited reply. Summary labels are limited to 20 items per entry, eight entities
+and one code label. The summary is extracted locally without a separate model call.
 
 | Spring endpoint | Action |
 | --- | --- |
+| GET /api/chats/{id}/memory | Inspect valid entries, oldest first. Omit collection for all documents or use ?collection= for Unfiled |
+| DELETE /api/chats/{id}/memory | Reset the selected scope with the same collection parameter |
 | GET /api/chats | List summaries, most recently changed first |
 | POST /api/chats | Create an empty conversation |
 | GET /api/chats/{id} | Load summary and turns |
@@ -711,7 +883,7 @@ Stop each process with Ctrl+C.
 
 Spring accepts a different Python base URL via `RAG_URL`. When Python is unavailable, Spring returns 503 with `{"api":"up","python":"down"}`. When Spring is unreachable, the UI shows Python as **Unknown**.
 
-## Verify native v1.8
+## Verify native v1.13
 
 With both models installed, Ollama running and all three project services stopped and ports 18087, 8011 and 5173 free, run from the repository root.
 

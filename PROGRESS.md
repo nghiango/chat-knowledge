@@ -360,3 +360,65 @@ Next planned milestone is v1.0, release hardening and validation.
 - Both modes resolved the third Redis use case using fresh evidence. Agentic returned a verbatim PECS Java example, answered JMM visibility, retrieved both JMM and PECS, and compared Redis and Kafka. An unsupported disadvantages follow-up abstained after an unrelated draft was found during preview.
 - All 14 hierarchy checks, 17 study checks and 4 evidence checks passed. The isolated Compose suite verified scoped follow-ups, clarification after changing collection, streaming, cancellation, backup, restore and persistence.
 - Reference resolution uses explicit patterns and bounded history. Term coverage is heuristic. No translation or reindex was introduced.
+
+## v1.9 · Retrieval confidence and evaluation
+
+- [x] Capture v1.8 all-minilm baseline on 20 isolated fixture questions. Hybrid top-1 19/20, Recall@5 and Recall@10 1.0, MRR 0.975. Cosine top-1 18/20 and MRR 0.95.
+- [x] Add evidence levels, coverage, score details and attempt histories.
+- [x] Show diagnostics in Search and saved chats.
+- [x] Generate repeatable reports and verify both engines.
+
+### v1.9 verification
+
+- Deployed locally. 85 Python and 10 frontend tests passed, as did Spring tests and the production build. Chrome verified score details, the Redis outline trace and clarification. Isolated Compose checks confirmed that both streaming modes saved diagnostics and preserved collection boundaries.
+- The all-minilm report matched v1.8 on all 20 ranking fixtures. Hybrid median 20.06 ms in this run, compared with 17.22 ms in the baseline run. These are single runs under different loads.
+- Both modes cited the fixed library passage for the 14-day loan and 9 am opening, and abstained on the closing time and address. Reviewed the four generated answers against the passage. Each contained one supported fact. This small sample cannot estimate general claim accuracy.
+- All 14 live hierarchy cases, query understanding checks, 17 Java study cases and 4 Agentic evidence checks passed. No ranking weights, embedding models or indexes changed.
+
+## v1.10 · Advanced retrieval and reranking
+
+- [x] Benchmark cross-encoder and embedding options locally.
+- [x] Build a persistent, source-linked glossary and scoped query alternatives.
+- [x] Compare document ranking, rank fusion, semantic redundancy and context budgets.
+- [x] Verify both modes and enable only measured improvements by default.
+
+### v1.10 study retrieval benchmark
+
+Each row measures the first passage containing the expected markers across 36 study questions. No generated answer is graded in this comparison. The automatic policy was selected after inspecting these development cases. These are not held-out estimates. Timings are single local measurements and can vary with model warmup and concurrent work.
+
+| Configuration | First | Top 5 | Top 10 | MRR@10 | Median ms |
+|---|---:|---:|---:|---:|---:|
+| Baseline | 29 | 33 | 36 | .857 | 522 |
+| Multi-query | 30 | 33 | 36 | .875 | 689 |
+| Document bonus | 28 | 33 | 35 | .845 | 489 |
+| Semantic deduplication | 29 | 33 | 36 | .857 | 497 |
+| Combined for all queries | 31 | 33 | 36 | .895 | 701 |
+| MiniLM int8 cross-encoder | 27 | 33 | 35 | .815 | 828 |
+| Automatic policy | 30 | 33 | 36 | .880 | 525 |
+
+- Expanding agent rewrites led to abstention on JMM visibility. Keeping rewrites independent restored that answer. Applying all stages universally lost the expected Java definition. The automatic policy limits the changes to short topics.
+- On the separate 20-question fixture set, all-minilm hybrid scored 19/20 first with MRR .975 and Qwen3 embedding scored 20/20 with MRR 1.0. Kept the existing embedding model and index.
+- Automatic glossary migration identified 264 associations across 112 acronym keys in the local index. Scope and revision checks, conflicting expansions, replacement and deletion have regression tests.
+- Final deployment passed 93 Python tests, 10 frontend tests, Spring tests, production build, 14 hierarchy checks, conversational checks, 17 study checks and 4 evidence checks. The v1.9 fixture report had no failures. Chrome showed the glossary source and rank contributions. The isolated Compose suite passed streaming, scoped follow-ups, backup, restore and persistence.
+
+## v1.11.0 · Persistent conversation memory
+
+- [x] Save topic, intent, technical entities, ordered labels and code references from cited answers. Resolve follow-ups and explicit topic returns before fresh retrieval in Classic and Agentic.
+- [x] Separate contexts by chat and exact collection. Check content, chunks and collection before reuse. Preserve legacy transcripts and scoped reset positions across restarts and renames.
+- [x] Add memory inspection and reset in the chat header. Document the 16-entry limit, extraction rules and reset behavior.
+- [x] Passed 96 Python and 10 frontend tests, Spring tests, production build, conversation and Agentic evaluations. Isolated Compose verified scoped recall, reset, cancellation, backup, restore and persistence. Mobile Chrome checked dialog and reset with mocked chats. Existing local chat list loaded after deployment.
+
+## v1.12.0 · Adaptive agentic search
+
+- [x] Choose an automatic search budget by question type. Support explicit limits of 1–6 passes, capped by AGENT_MAX_SEARCHES. Leave Classic unchanged.
+- [x] Reuse comparison definitions, retry uncovered question components and reserve fresh evidence for the next draft. Show strategy, purpose, effective limit and stop reason in chat diagnostics.
+- [x] Passed 102 Python tests, 10 frontend tests, Spring tests and production builds. Isolated Compose passed a one-pass stream, cancellation, scoped memory, backup, restore and persistence.
+- [x] Deployed locally. Passed conversational, hierarchy, 17 technical and four fixture checks. Mobile Chrome used live retrieval with simulated chat storage to verify Max 1 on JMM and Classic controls. Redis vs Kafka used three searches and JMM visibility used two. These checks cover selected phrases and citations only.
+
+## v1.13.0 · Claim verification
+
+- [x] Agentic responses now map extracted and reviewed claims to final source positions. Drop unverified statements, remove unused citations and disclose incomplete answers. Independent questions can return a supported subset. Comparisons still require both sides.
+- [x] Preserve Markdown blocks, store claim data in Spring chat files and expose expandable passages in Chat and Search. No migration required for earlier turns.
+- [x] Passed 110 Python tests, 10 frontend tests, Spring tests and production builds. The isolated Compose suite checked saved claim references, cancellation, scoped memory, backup, restore and persistence. Mobile Chrome checked a live JMM citation and a partial answer with an unknown second topic, using simulated chat storage.
+- [x] The first technical run lost the garbage collection definition after a generated draft failed review. Added an exact-heading rule for emphasized summaries using the topic or a known alias. Tested indented source bullets and rejection of unrelated headings. Verified the direct quote against the local index.
+- [x] Final deployment passed all 17 technical checks, four evidence fixtures, 14 hierarchy checks and the conversation evaluation. The checks measure selected concepts and citation behavior. Model judgments remain fallible.

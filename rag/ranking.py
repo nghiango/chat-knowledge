@@ -129,7 +129,7 @@ def evidence(query, row):
     return "semantic match" if row["score"] >= .30 else "below evidence threshold"
 
 
-def hybrid(db, rows, query, limit, ids, *, diagnostics=False):
+def hybrid(db, rows, query, limit, ids, *, diagnostics=False, rerank_enabled=True):
     words = terms(query)
     topic = subject(query)
     codes = set(identifiers(query))
@@ -176,6 +176,9 @@ def hybrid(db, rows, query, limit, ids, *, diagnostics=False):
         if nav:
             score -= .16
         if diagnostics:
+            row["scores"] = dict(semantic=semantic, keyword=.65 * lexical, cosine=.18 * row["score"],
+                                 adjustments=score - semantic - .65 * lexical - .18 * row["score"],
+                                 hybrid=score, exact=exact, extraction=kind)
             reason = evidence(query, row)
             row["ranking"] = dict(vectorRank=i+1, keywordRank=ranks.get(i), navigation=nav,
                                   evidence=reason, eligible=reason in ACCEPTED)
@@ -192,7 +195,8 @@ def hybrid(db, rows, query, limit, ids, *, diagnostics=False):
         results.append(row)
         if len(results) >= (max(limit, 12) if rerank.URL else limit):
             break
-    results = rerank.order(query, results)
+    if rerank_enabled:
+        results = rerank.order(query, results)
     if codes:
         results.sort(key=lambda row: matches_id(query, row["text"]), reverse=True)
     return results[:limit]

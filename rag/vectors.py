@@ -15,6 +15,8 @@ import sqlite_vec
 import ranking
 import sections
 import hierarchy
+import glossary
+import retrieval
 import runtime
 
 MODEL = runtime.EMBED_MODEL
@@ -92,10 +94,13 @@ def connect(database=DATABASE):
                 db.execute("CREATE VIRTUAL TABLE passages USING fts5(body, tokenize='unicode61')")
                 db.create_function("normalize_text", 1, ranking.normalize)
                 db.execute("INSERT INTO passages(rowid,body) SELECT rowid,normalize_text(content) FROM vectors")
+    glossary.ensure(db)
     return db
 
 
 def clear_document(db, document, schema="main"):
+    if db.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE name='glossary'").fetchone():
+        db.execute(f"DELETE FROM {schema}.glossary WHERE document=?", (document,))
     db.execute(f"""DELETE FROM {schema}.passages WHERE rowid IN
                    (SELECT rowid FROM {schema}.vectors WHERE document_id=?)""", (document,))
     db.execute(f"DELETE FROM {schema}.vectors WHERE document_id=?", (document,))
@@ -132,6 +137,7 @@ def index(document, data, *, require_source=False):
         db.executemany("""INSERT INTO vectors
             (embedding, document_id, chunk_index, page, content, revision, model)
             VALUES (?, ?, ?, ?, ?, ?, ?)""", records)
+        glossary.add(db, ((document, revision, c["index"], c["text"]) for c in chunks))
         rowids = dict(db.execute("SELECT chunk_index, rowid FROM vectors WHERE document_id=?", (document,)))
         db.executemany("INSERT INTO passages(rowid,body) VALUES (?,?)",
                        ((rowids[c["index"]], ranking.normalize(indexed_text(c))) for c in chunks))
@@ -158,7 +164,7 @@ def remove(document):
             clear_document(db, document)
 
 
-def search(query, limit, *, hybrid=True, collection=None, diagnostics=False, expand=True):
+def search(query, limit, *, hybrid=True, collection=None, diagnostics=False, expand=True, stages=None):
     with closing(connect()) as db:
         # Filter before ranking so stale matches cannot displace valid results.
         db.execute("CREATE TEMP TABLE sources(id TEXT PRIMARY KEY, revision TEXT, name TEXT, folder TEXT)")
@@ -201,7 +207,9 @@ def search(query, limit, *, hybrid=True, collection=None, diagnostics=False, exp
         ids = [row.pop("vectorId") for row in candidates]
         if not hybrid:
             return candidates
-        hits = ranking.hybrid(db, candidates, query, limit, ids, diagnostics=diagnostics)
+        active = retrieval.DEFAULTS if stages is None else stages
+        hits = retrieval.select(db, candidates, ids, query, limit, diagnostics, active,
+                                lambda phrase: (query_vector(MODEL, phrase), MODEL))
         documents = {}
         results = contextualize(db, hits, query, documents, expand)
         if terms:
@@ -253,6 +261,7 @@ def find_outline(db, candidates, terms, diagnostics, documents, page):
             hit.update(score=anchor["score"], page=anchor["page"])
             best = hit
             if diagnostics:
+                hit["scores"] = dict(headingPriority=strength)
                 hit["ranking"] = dict(vectorRank=rank, keywordRank=None, navigation=False,
                                       evidence="section outline", eligible=True)
             if score == 3:

@@ -23,3 +23,28 @@ export function Passage({ children }) {
       <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{children}</div>}
   </div>
 }
+
+export function ClaimEvidence({ data, sources }) {
+  if (!data?.claims?.length) return null
+  return <div className="claim-evidence">
+    {data.partial && <p><strong>Partial answer.</strong>{' '}
+      {data.removed > 0 && <span>Omitted {data.removed} unverified {data.removed === 1 ? 'statement' : 'statements'}. </span>}
+      {data.missing.length > 0 && <span>Still unanswered — {data.missing.join(' · ')}</span>}
+    </p>}
+    <details>
+      <summary>Evidence by claim ({data.claims.length})</summary>
+      <small>Check the passages below. Model reviews can miss mistakes.</small>
+      {data.claims.map((claim, i) => <div className="claim" key={i}>
+        <div>{claim.text}</div>
+        <small>{claim.method === 'extract' ? 'Source excerpt' : 'Model reviewed'}</small>
+        {claim.citations.map(id => {
+          const source = sources[id - 1]
+          return source && <details key={id}>
+            <summary>[{id}] {source.filename} {source.section && ' · ' + source.section}</summary>
+            <Passage>{source.text}</Passage>
+          </details>
+        })}
+      </div>)}
+    </details>
+  </div>
+}

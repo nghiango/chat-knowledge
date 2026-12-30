@@ -129,3 +129,31 @@ select { background:var(--card); color:var(--ink); border:1px solid var(--stroke
 .code-block pre code.hljs { display: block; padding: 1rem; line-height: 1.55; text-align: left; }
 .code-block iframe { display: block; width: 100%; border: none; background: white; }
 .code-block [role=status] { padding: .75rem; font-size: .9rem; }
+
+.retrieval { background: var(--panel); border: 1px solid var(--stroke); border-radius: 10px; padding: 10px 14px; margin: 12px 0; font-size: .875rem; overflow-wrap: anywhere; }
+.retrieval summary { cursor: pointer; font-weight: 600; }
+.retrieval p, .retrieval ol { margin: .65rem 0 0; line-height: 1.5; }
+.retrieval ol { padding-left: 1.35rem; }
+.retrieval li + li { margin-top: .55rem; }
+.retrieval li div { color: var(--muted); }
+
+dialog.memory { width:min(440px,94vw); max-height:80dvh; padding:24px; background:var(--card); color:var(--ink); border:1px solid var(--stroke); border-radius:16px; overflow-wrap:anywhere }
+.memory::backdrop { background:#10221e66 }
+.memory > button:first-child { float:right }
+.memory h2 { margin:0 }
+.memory h3 { margin-bottom:5px; font-size:14px; color:var(--muted) }
+.memory details { padding:8px 0; border-top:1px solid var(--stroke) }
+.memory summary { cursor:pointer }
+.memory > button:last-child { color:var(--error); margin-top:14px }
+.tools select[aria-label="Search budget"] { flex:none; font-size:13px; margin:0 }
+@media (max-width:520px) {
+  .tools { flex-wrap:wrap; gap:5px }
+  .tools select[aria-label="Search scope"] { min-width:90px }
+  .tools button.primary { margin-left:auto }
+}
+.claim-evidence { margin:12px 0; overflow-wrap:anywhere; font-size:14px }
+.claim-evidence summary { cursor:pointer; color:var(--accent); padding:4px 0 }
+.claim-evidence > p { background:var(--panel); border-left:3px solid var(--accent); padding:10px }
+.claim { padding:10px 0; border-top:1px solid var(--stroke); margin-top:8px }
+.claim > div { white-space:pre-wrap }
+.claim details { padding-left:12px }

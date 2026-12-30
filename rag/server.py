@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import re
 import vectors
 import answers
+import diagnostics
 import agent
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -35,7 +36,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def stream_answer(self, query, limit, history, collection, engine):
+    def stream_answer(self, query, limit, history, collection, engine, enabled, budget):
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
         self.end_headers()
@@ -46,7 +47,7 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             publish(dict(type="retrieving"))
-            answer = engine.answer(query, limit, history, collection, publish)
+            answer = diagnostics.run(engine, query, limit, history, collection, publish, enabled, budget)
             publish(dict(type="result", result=answer))
         except (BrokenPipeError, ConnectionResetError):
             return
@@ -91,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
         if not length.isdecimal() or len(length) > 8 or int(length) > (72 if match else 10) * 1024 * 1024:
             self.send_error(413)
             return
-        if self.path in ("/search", "/ask", "/ask/stream") and int(length) > 32768:
+        if self.path in ("/search", "/ask", "/ask/stream") and int(length) > 131072:
             self.send_error(413)
             return
         data = self.rfile.read(int(length))
@@ -103,6 +104,9 @@ class Handler(BaseHTTPRequestHandler):
                 if mode not in ("classic", "agentic"):
                     raise ValueError("Unknown retrieval mode")
                 engine = agent if mode == "agentic" else answers
+                budget = payload.get("searchBudget")
+                if budget is not None and (mode != "agentic" or type(budget) is not int or not 1 <= budget <= 6):
+                    raise ValueError()
                 collection = payload.get("collection")
                 if collection is not None and (not isinstance(collection, str) or len(collection) > 80):
                     raise ValueError()
@@ -111,19 +115,29 @@ class Handler(BaseHTTPRequestHandler):
                         not isinstance(turn, dict) or not all(isinstance(turn.get(k), str)
                         for k in ("query", "answer")) for turn in history):
                     raise ValueError()
+                if "memory" in payload:
+                    history = payload["memory"]
+                    if not isinstance(history, list) or len(history) > 16 or any(
+                            not isinstance(e, dict) or not isinstance(e.get("topic"), str)
+                            or not isinstance(e.get("code"), str) or not isinstance(e.get("items"), list)
+                            or not all(isinstance(s, str) for s in e["items"]) for e in history):
+                        raise ValueError()
+                elif any("topic" in turn for turn in history):
+                    raise ValueError()
                 limit = payload.get("topK", 5)
                 if (not isinstance(query, str) or not 1 <= len(query.strip()) <= 2000
                         or type(limit) is not int or not 1 <= limit <= 20):
                     raise ValueError()
             except (KeyError, TypeError, ValueError):
-                self.reply(400, {"error": "Invalid query, mode or topK"})
+                self.reply(400, {"error": "Invalid query, mode, searchBudget or topK"})
                 return
+            enabled = payload.get("diagnostics") is True
             if self.path == "/ask/stream":
-                self.stream_answer(query.strip(), limit, history, collection, engine)
+                self.stream_answer(query.strip(), limit, history, collection, engine, enabled, budget)
                 return
             try:
                 if self.path == "/ask":
-                    results = engine.answer(query.strip(), limit, history, collection)
+                    results = diagnostics.run(engine, query.strip(), limit, history, collection, enabled=enabled, search_budget=budget)
                 else:
                     results = vectors.search(query.strip(), limit, collection=collection, diagnostics=payload.get("diagnostics") is True)
             except Exception as error:

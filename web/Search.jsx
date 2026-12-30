@@ -1,12 +1,15 @@
+import Retrieval, { Scores } from './Retrieval.jsx'
 import { displayPath, citationLocation } from './folder.js'
 import Collection from './Collection.jsx'
-import Answer, { Passage } from './Answer.jsx'
+import Answer, { Passage, ClaimEvidence } from './Answer.jsx'
 import React, { useState } from 'react'
 
 export default function Search({ scope, setScope, names, mode }) {
   const [busy, setBusy] = useState(false)
   const [answer, setAnswer] = useState('')
   const [hits, setHits] = useState([])
+  const [verification, setVerification] = useState(null)
+  const [trace, setTrace] = useState(null)
   const [metrics, setMetrics] = useState(null)
   const [message, setMessage] = useState('')
 
@@ -17,6 +20,8 @@ export default function Search({ scope, setScope, names, mode }) {
     const query = form.get('query').trim()
     const asking = event.nativeEvent.submitter?.value === 'ask'
     setMetrics(null)
+    setTrace(null)
+    setVerification(null)
     setAnswer('')
     setHits([])
     if (!query) return setMessage('Enter a question or topic.')
@@ -28,11 +33,13 @@ export default function Search({ scope, setScope, names, mode }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query, collection: scope, topK: Number(form.get('limit')),
-          ...(asking ? { mode } : { diagnostics: true }) })
+          diagnostics: true, ...(asking ? { mode } : {}) })
       })
       if (!response.ok) throw new Error()
       const results = await response.json()
       if (asking) {
+        setTrace(results.diagnostics)
+        setVerification(results.verification)
         if (results.status === 'insufficient_evidence') {
           setMessage('Insufficient evidence in the indexed documents. Try searching for passages or indexing more material.')
           return
@@ -71,14 +78,16 @@ export default function Search({ scope, setScope, names, mode }) {
         defaultValue="5" required disabled={busy} /></label>
       <button disabled={busy} value="ask">Ask</button>{' '}
       <button disabled={busy} value="search">Search</button>
-      <small>{mode === 'agentic' ? 'Agentic Ask may search up to three times.' : 'Classic Ask uses up to five passages.'} Search returns ranked excerpts.</small>
+      <small>{mode === 'agentic' ? 'Agentic Ask chooses a search limit for each question.' : 'Classic Ask uses up to five passages.'} Search returns ranked excerpts.</small>
     </form>
     <div role="status">{message}</div>
+    <Retrieval data={trace} />
     {metrics && <small aria-label="Search performance">
       {metrics.elapsed} ms round trip · {metrics.documents} unique documents · Highest cosine {metrics.best}
     </small>}
     {answer && <article>
       <Answer>{answer}</Answer>
+      <ClaimEvidence data={verification} sources={hits} />
       {hits.length > 0 && <h3>Supporting passages</h3>}
     </article>}
     {hits.map((hit, index) => <article key={hit.documentId + ':' + hit.chunkIndex}>
@@ -87,6 +96,7 @@ export default function Search({ scope, setScope, names, mode }) {
         {' · Cosine ' + hit.score.toFixed(3)}</small>
       {hit.ranking && <details>
         <summary>Why this ranked #{index + 1}</summary>
+        <Scores scores={hit.scores} />
         <small>Semantic rank {hit.ranking.vectorRank} · Keyword rank {hit.ranking.keywordRank ?? 'unmatched'}
           {hit.ranking.navigation && ' · Navigation penalty'}</small>
         <small>{hit.ranking.eligible ? 'Eligible' : 'Excluded'} · {hit.ranking.evidence}

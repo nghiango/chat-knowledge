@@ -1,8 +1,40 @@
-# Chat Knowledge 1.8.0
+# Chat Knowledge 1.13.0
 
 This release targets one person running a local library. Keep the app on loopback.
 It has no login or TLS. Local processes can access the API. Use trusted documents
 and check citations before relying on generated answers.
+
+## Changes in 1.13
+
+- Agentic replies include expandable evidence for each claim in Chat and Search. Saved turns retain the mappings.
+- Unsupported generated statements can be omitted. Partial answers show omitted counts and unanswered independent questions. Comparisons still require evidence for both sides.
+- Reviews use the existing local model and can add latency. Existing documents and chat files need no migration.
+
+## Changes in 1.12
+
+- Agentic chat selects a search budget from the question or accepts a manual limit of one to six passes. The server ceiling is configurable with `AGENT_MAX_SEARCHES`.
+- Comparisons reuse definitions already found. Follow-up searches target missing evidence and reserve space for a newly retrieved passage.
+- Expand retrieval diagnostics to check the strategy, search purposes, effective limit and stopping reason. Classic remains a single search.
+
+## Changes in 1.11
+
+- Chat memory keeps topic, intent, entity and reference labels across restarts. Use “Back to Redis, explain the second one” to return to an earlier list.
+- Inspect or reset memory from the chat header. Each collection has its own context. Missing or changed sources invalidate entries.
+- Existing chats start accumulating memory with their next cited reply. No reindex or model download is needed.
+
+## Changes in 1.10
+
+- Short topic searches can combine rank lists, use supporting passages from the same document and filter near duplicates. Set `RETRIEVAL_STAGES=` to restore baseline ranking.
+- Each embedding database automatically builds a source-linked glossary. Search diagnostics show available expansions and rank contributions.
+- Classic and Agentic generation share an estimated evidence budget. Agentic follow-up searches stay independent of the initial fusion.
+- New benchmark commands compare retrieval stages, a local cross-encoder and the two supported embedding models. Run `make` to upgrade. No reindex is needed.
+
+## Changes in 1.9
+
+- New chat turns and Search answers include expandable retrieval diagnostics. Standalone API clients can opt in with `"diagnostics": true`.
+- Search shows hybrid score contributions and section priority. The agent can refine medium or low coverage searches within its existing budget.
+- `make evaluate-report` compares isolated retrieval fixtures to the v1.8 baseline and checks answers in both modes. Inspect `reports/latest.json` for per-question results.
+- Run `make` to upgrade. No reindex or chat migration is required.
 
 ## Changes in 1.8
 

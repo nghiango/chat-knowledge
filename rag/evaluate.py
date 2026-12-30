@@ -50,7 +50,7 @@ CASES = [
 ]
 
 
-def evaluate():
+def build_fixtures():
     for key, text in DOCUMENTS.items():
         folder = vectors.ROOT / key
         folder.mkdir()
@@ -59,6 +59,10 @@ def evaluate():
         data = json.dumps([dict(index=0, page=None, text=text)]).encode()
         (folder / "chunks.json").write_bytes(data)
         vectors.index(key, data)
+
+
+def evaluate():
+    build_fixtures()
     for mode, label in [(False, "cosine"), (True, "hybrid"), (True, "hybrid repeated")]:
         if label != "hybrid repeated":
             vectors.query_vector.cache_clear()

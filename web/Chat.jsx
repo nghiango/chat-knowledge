@@ -1,12 +1,13 @@
+import Retrieval from './Retrieval.jsx'
 import { displayPath, citationLocation } from './folder.js'
 import { streamReply } from './stream.js'
 import Collection from './Collection.jsx'
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowUp, BookOpen, FileText, MessageSquare, Moon, PanelLeft, Pencil, Plus,
+import { Brain, ArrowUp, BookOpen, FileText, MessageSquare, Moon, PanelLeft, Pencil, Plus,
   RefreshCw, Search as SearchIcon, Sun, Trash2, X, Activity, LibraryBig } from 'lucide-react'
 import Library from './Library.jsx'
 import Search from './Search.jsx'
-import Answer, { Passage } from './Answer.jsx'
+import Answer, { Passage, ClaimEvidence } from './Answer.jsx'
 import Welcome from './Welcome.jsx'
 import './chat.css'
 
@@ -33,6 +34,8 @@ function Turn({ turn }) {
         aria-label={'Source ' + (i + 1) + ', ' + displayPath(item)} aria-expanded={i === selected}
         onClick={() => select(i === selected ? null : i)}>[{i + 1}]</button>)}
     </div>
+    <ClaimEvidence data={turn.result.verification} sources={sources} />
+    <Retrieval data={turn.result.diagnostics} />
     {turn.result.mode === 'agentic' && <small>Agentic · {turn.result.searches} {turn.result.searches === 1 ? 'search' : 'searches'}</small>}
     {source && <aside>
       <a href={'#doc-' + source.documentId}>{displayPath(source)}</a>
@@ -45,6 +48,7 @@ function Turn({ turn }) {
 export default function Chat() {
   const [names, setNames] = useState([])
   const [mode, setMode] = useState(() => localStorage.getItem('ragMode') === 'classic' ? 'classic' : 'agentic')
+  const [budget, setBudget] = useState('')
   const [scope, setScope] = useState(null)
   const [list, setList] = useState([])
   const [chat, setChat] = useState(null)
@@ -56,6 +60,21 @@ export default function Chat() {
   const [error, setError] = useState('')
   const transcript = useRef(null)
   const id = chat?.summary.id
+  const memoryDialog = useRef(null)
+  const [memory, setMemory] = useState([])
+  const memoryPath = '/' + id + '/memory' + (scope == null ? '' : '?collection=' + encodeURIComponent(scope))
+  async function inspectMemory() {
+    const entries = await request(memoryPath)
+    setMemory(entries.reverse())
+    memoryDialog.current.showModal()
+  }
+
+  async function resetMemory() {
+    if (!window.confirm('Forget the topics in this scope? Messages and citations will stay in the chat.')) return
+    memoryDialog.current.close()
+    await run('Resetting memory…', async () => remember(await request(memoryPath, 'DELETE')))
+    setMemory([])
+  }
   const [route, setRoute] = useState(location.hash)
   const page = route.startsWith('#doc') ? 'Documents' : route === '#search' ? 'Search' : 'Chat'
   const [dark, setDark] = useState(() => localStorage.theme ? localStorage.theme === 'dark' :
@@ -161,11 +180,13 @@ export default function Chat() {
       stopping.current = false
       try {
         const next = await streamReply(active.summary.id,
-          { query, mode, collection: scope, expectedTurns: active.turns.length }, event => {
+          { query, mode, collection: scope, expectedTurns: active.turns.length,
+            searchBudget: mode === 'agentic' && budget ? Number(budget) : undefined }, event => {
             setGenerating(true)
             if (event.type === 'agent') {
-              const stages = { search: 'Searching documents · pass ' + event.searches,
-                plan: 'Checking coverage…', synthesize: 'Writing from the evidence…', review: 'Checking citations…' }
+              const stages = { search: event.strategy ? event.strategy + ' · search ' + event.searches + ' of ' + event.budget
+                : 'Searching documents · pass ' + event.searches,
+                plan: 'Checking coverage…', synthesize: 'Writing from the evidence…', claims: 'Checking individual claims…', review: 'Checking citations…' }
               setBusy(stages[event.stage] || 'Checking evidence…')
             } else if (event.type === 'draft') {
               setPreview(event.text)
@@ -257,6 +278,8 @@ export default function Chat() {
         {page !== 'Chat' && <a href="#chat">Chat</a>}
         <strong>{page === 'Chat' ? chat?.summary.title || 'New chat' : page}</strong>
         {chat && page === 'Chat' && <>
+          <button title="Chat memory" aria-label="Chat memory" disabled={!!busy}
+            onClick={() => run('Checking sources…', inspectMemory)}><Brain /></button>
           <button title="Rename chat" aria-label="Rename chat" disabled={!!busy} onClick={rename}><Pencil /></button>
           <button title="Delete chat" aria-label="Delete chat" disabled={!!busy} onClick={remove}><Trash2 /></button>
         </>}
@@ -265,6 +288,24 @@ export default function Chat() {
           {dark ? <Sun /> : <Moon />}
         </button>
       </header>
+      <dialog className="memory" ref={memoryDialog} aria-labelledby="memory-title">
+        <button aria-label="Close memory" onClick={() => memoryDialog.current.close()}><X /></button>
+        <h2 id="memory-title">Chat memory</h2>
+        <small>{scope == null ? 'All documents' : scope || 'Unfiled'}</small>
+        {!memory.length ? <p>No saved topics with current sources in this scope.</p> : <>
+          <h3>Active topic</h3>
+          <strong>{memory[0].topic}</strong>
+          <p>Use these topics to clarify follow-ups. Each answer needs fresh sources.</p>
+          <h3>Conversation summary</h3>
+          {memory.map((entry, i) => <details key={i}>
+            <summary>{entry.topic} · {entry.intent}</summary>
+            {entry.entities.length > 0 && <p>{entry.entities.join(' · ')}</p>}
+            {entry.code && <code>{entry.code}</code>}
+            {entry.items.length > 0 && <ol>{entry.items.map((text, j) => <li key={j}>{text}</li>)}</ol>}
+          </details>)}
+          <button onClick={resetMemory}>Reset memory for this scope</button>
+        </>}
+      </dialog>
       {error && <div role="alert">{error}</div>}
       <div hidden={page !== 'Chat'} className={'conversation' + (empty ? ' initial' : '')}>
         <div className="transcript" ref={transcript} role="log" key={id}>
@@ -294,6 +335,11 @@ export default function Chat() {
                 <option value="agentic">Agentic</option>
                 <option value="classic">Classic</option>
               </select>
+              {mode === 'agentic' && <select aria-label="Search budget" title="Maximum searches per question"
+                value={budget} disabled={!!busy} onChange={e => setBudget(e.target.value)}>
+                <option value="">Auto</option>
+                {[1, 2, 3, 4, 5, 6].map(n => <option key={n} value={n}>Max {n}</option>)}
+              </select>}
               {generating ? <button type="button" className="primary stop" onClick={stop}>Stop</button> :
                 <button className="primary" aria-label="Send" disabled={!!busy || !draft.trim()}><ArrowUp /></button>}
             </div>

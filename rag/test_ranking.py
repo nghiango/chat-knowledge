@@ -62,5 +62,8 @@ class RankingTests(unittest.TestCase):
             db.execute("INSERT INTO passages(body) VALUES ('PECS is a guideline for bounds.')")
             row = dict(text="PECS is a guideline for bounds.", score=.1)
             result, = ranking.hybrid(db, [row], "What is PECS?", 1, [1], diagnostics=True)
+            scores = result["scores"]
+            self.assertAlmostEqual(scores["hybrid"], sum(scores[k] for k in
+                                   ("semantic", "keyword", "cosine", "adjustments")))
             self.assertEqual(result["ranking"], dict(vectorRank=1, keywordRank=1, navigation=False,
                                                      evidence="definition", eligible=True))

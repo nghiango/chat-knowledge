@@ -76,7 +76,18 @@ for i, (query, scope) in enumerate([("Queue features", "Queues"), ("Explain the 
         assert result["sources"] and "suppress duplicate processing" in result["answer"], result
     else:
         assert result["status"] == "clarification_needed" and not result["sources"], result
-print("Passed saved follow-up and cross-collection clarification")
+memory = path.removesuffix("/messages") + "/memory"
+with request(memory + "?collection=Queues") as response:
+    saved = json.load(response)
+    assert len(saved) == 2 and saved[0]["items"][2] == "Deduplication", saved
+for suffix in ("", "?collection=", "?collection=Elsewhere"):
+    with request(memory + suffix) as response:
+        assert json.load(response) == []
+with request(memory + "?collection=Queues", method="DELETE") as response:
+    assert len(json.load(response)["turns"]) == 3
+with request(path, dict(query="Explain the third one", collection="Queues", expectedTurns=3)) as response:
+    assert json.load(response)["turns"][-1]["result"]["status"] == "clarification_needed"
+print("Passed saved follow-up, scope isolation and memory reset")
 PYTEST
 else
   grep -Eq '"ready": *false' "$tmp/models"

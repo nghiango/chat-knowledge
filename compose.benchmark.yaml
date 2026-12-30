@@ -1,0 +1,7 @@
+services:
+  rag:
+    build:
+      dockerfile: Dockerfile.benchmark
+    image: chat-knowledge-benchmark:local
+    volumes:
+      - ${BENCH_MODEL_DIR:-./.models/miniLM}:/model:ro
