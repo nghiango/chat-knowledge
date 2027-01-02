@@ -1,17 +1,17 @@
 """Ablations on the existing study index. Only marker ranks, timings and counts leave the process."""
 import argparse
-import hashlib
 import json
 import re
 import statistics
 import sys
-from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
 
 import evaluate_hierarchy
 import evaluate_report
 import evaluate_technical
+import passage
+from semantic_rank import encoder
 import rerank
 import vectors
 
@@ -35,37 +35,11 @@ CASES.update({
 })
 
 
-def encoder():
-    import numpy as np
-    import onnxruntime as ort
-    from tokenizers import Tokenizer
-
-    for name, digest in {"int8.onnx": "3573b6b9593cb2f75987a31815d409ca3dd8808629118fd20451bb1a5d90cec7",
-                         "tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"}.items():
-        if hashlib.sha256((Path("/model")/name).read_bytes()).hexdigest() != digest:
-            raise ValueError("Unexpected model file: " + name)
-    tokenizer = Tokenizer.from_file("/model/tokenizer.json")
-    tokenizer.enable_truncation(max_length=512)
-    tokenizer.enable_padding()
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 3
-    model = ort.InferenceSession("/model/int8.onnx", options, providers=["CPUExecutionProvider"])
-
-    def order(query, hits):
-        scores = []
-        for i in range(0, len(hits), 4):
-            batch = tokenizer.encode_batch([(query, h["text"]) for h in hits[i:i+4]])
-            inputs = {name: np.array([getattr(row, attr) for row in batch], dtype=np.int64)
-                      for name, attr in (("input_ids", "ids"), ("attention_mask", "attention_mask"),
-                                         ("token_type_ids", "type_ids"))}
-            scores.extend(model.run(None, {x.name: inputs[x.name] for x in model.get_inputs()})[0].reshape(-1))
-        return [h for _, h in sorted(zip(scores, hits), key=lambda p: p[0], reverse=True)]
-    return order
-
-
 def benchmark(collection, cross, only):
     configurations = {"baseline": set(), "auto": {"auto"}, "multi": {"multi"}, "documents": {"documents"},
                       "dedup": {"dedup"}, "combined": {"multi", "documents", "dedup"}}
+    if only and "legacy" in only:
+        configurations["legacy"] = {"auto"}
     if cross:
         configurations["cross"] = set()
     runs = {}
@@ -75,7 +49,8 @@ def benchmark(collection, cross, only):
         print("Evaluating", name, file=sys.stderr, flush=True)
         cases = []
         vectors.query_vector.cache_clear()
-        with patch.object(rerank, "URL", "in-process" if name == "cross" else ""), \
+        with patch.object(passage, "ENABLED", name != "legacy" and passage.ENABLED), \
+             patch.object(rerank, "URL", "in-process" if name == "cross" else ""), \
              patch.object(rerank, "order", encoder() if name == "cross" else rerank.order):
             for question, patterns in CASES.items():
                 start = perf_counter()

@@ -3,5 +3,8 @@ services:
     build:
       dockerfile: Dockerfile.benchmark
     image: chat-knowledge-benchmark:local
+    environment:
+      LOCAL_SEMANTIC_RANK: ${LOCAL_SEMANTIC_RANK:-0}
+    command: ["python", "server.py"]
     volumes:
       - ${BENCH_MODEL_DIR:-./.models/miniLM}:/model:ro

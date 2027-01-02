@@ -31,6 +31,12 @@ export function ClaimEvidence({ data, sources }) {
       {data.removed > 0 && <span>Omitted {data.removed} unverified {data.removed === 1 ? 'statement' : 'statements'}. </span>}
       {data.missing.length > 0 && <span>Still unanswered — {data.missing.join(' · ')}</span>}
     </p>}
+    {data.conflicts?.length > 0 && <section className="conflicts">
+      <strong>Sources disagree. Check both versions before relying on this answer.</strong>
+      {data.conflicts.map((pair, index) => <ul key={index}>{pair.map(item =>
+        <li key={item.documentId}><a href={'#doc-' + item.documentId}>{item.filename}</a> — {item.text}</li>
+      )}</ul>)}
+    </section>}
     <details>
       <summary>Evidence by claim ({data.claims.length})</summary>
       <small>Check the passages below. Model reviews can miss mistakes.</small>

@@ -18,6 +18,7 @@ services:
     build: ./rag
     environment:
       AGENT_MAX_SEARCHES: ${AGENT_MAX_SEARCHES:-6}
+      PASSAGE_RERANK: ${PASSAGE_RERANK:-1}
       RETRIEVAL_STAGES: ${RETRIEVAL_STAGES-auto}
       RERANK_URL: ${RERANK_URL:-}
       RERANK_MODEL: ${RERANK_MODEL:-cross-encoder/ms-marco-MiniLM-L-6-v2}

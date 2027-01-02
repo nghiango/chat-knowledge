@@ -105,3 +105,29 @@ class AdvancedTests(unittest.TestCase):
             agent.answer("queue access rules", 5)
             self.assertIsNone(search.call_args_list[0].kwargs["stages"])
             self.assertEqual(search.call_args_list[1].kwargs["stages"], set())
+
+    @patch("passage.ENABLED", True)
+    @patch("rerank.URL", "")
+    def test_passage_order_before_limit_respects_scope_and_manual_stages(self):
+        self.add("one", ["Cache configuration.", "Cache expiry configuration."])
+        self.add("two", ["Cache expiry private notes."], "private")
+        with patch("passage.order", side_effect=lambda query, hits: hits[::-1]) as order:
+            hit, = vectors.search("cache expiry", 1, collection="study", stages={"auto"})
+            candidates = order.call_args.args[1]
+            self.assertEqual(len(candidates), 2)
+            self.assertEqual({h["documentId"] for h in candidates}, {"one"})
+            self.assertEqual(hit, candidates[-1])
+            vectors.search("cache expiry", 1, stages=set())
+            with patch("rerank.URL", "local"), patch("rerank.order", side_effect=lambda q, h: h):
+                vectors.search("cache expiry", 1, stages={"auto"})
+            order.assert_called_once()
+
+    @patch("passage.ENABLED", True)
+    @patch("rerank.URL", "")
+    def test_outline_request_without_matching_section_still_reranks(self):
+        self.add("notes", ["Spring DI configuration.", "Spring dependency injection."])
+        with patch("vectors.find_outline", return_value=None) as outline:
+            hit, = vectors.search("Spring DI benefits", 1, diagnostics=True, stages={"auto"})
+        outline.assert_called_once()
+        self.assertEqual(hit["text"], "Spring dependency injection.")
+        self.assertIn("passage", hit["scores"])

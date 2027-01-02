@@ -9,3 +9,24 @@ backups/
 
 /.models/
 /reports/advanced*.json*
+
+/reports/models.json*
+/reports/chunking.json*
+/reports/reranking*.json*
+/reports/quality.json*
+/reports/quality-v*.json
+/reports/quality-comparison.json*
+/reports/markdown.json*
+/reports/markdown-results.md*
+/reports/markdown-v*.json
+/reports/generation*.json*
+/reports/generation-results.md*
+/reports/adaptive*.json*
+/reports/adaptive*.md*
+
+/reports/semantic*.json*
+/reports/semantic*.md*
+
+/reports/study*.json*
+/reports/study*.md*
+/reports/study-history/

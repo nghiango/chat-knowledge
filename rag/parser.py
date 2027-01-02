@@ -3,6 +3,7 @@ from io import BytesIO
 from pypdf import PdfReader
 
 import sections
+import chunking
 
 SIZE = 1000
 OVERLAP = 150
@@ -28,8 +29,7 @@ def parse(data, kind):
         if "\x00" in text:
             raise ValueError("Binary data")
         if kind == "md":
-            for section, part in sections.markdown(text):
-                item = dict(index=len(chunks), page=page, text=part, section=section)
+            for item in chunking.markdown(text):
                 chunks.append(item)
                 if len(chunks) > 15000:
                     raise ValueError("Too many chunks")
@@ -38,12 +38,7 @@ def parse(data, kind):
         while start < len(text):
             end = start + sections.token_end(text[start:start + SIZE], sections.BUDGET)
             if end < len(text):
-                # Prefer paragraph and sentence endings in the last 20%.
-                for separator in ("\n\n", "\n", ". ", "? ", "! ", "。", "！", "？", " "):
-                    pos = text.rfind(separator, start + 800, end)
-                    if pos >= 0:
-                        end = pos + len(separator)
-                        break
+                end = chunking.cut(text, start, end, len(text))
             part = text[start:end]
             if part.strip():
                 chunks.append(dict(index=len(chunks), page=page, text=part))

@@ -7,6 +7,8 @@ import vectors
 import answers
 import diagnostics
 import agent
+import adaptive
+import planned
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from parser import parse
@@ -101,9 +103,12 @@ class Handler(BaseHTTPRequestHandler):
                 payload = json.loads(data)
                 query = payload["query"]
                 mode = payload.get("mode", "classic")
-                if mode not in ("classic", "agentic"):
+                if mode not in ("classic", "agentic", "adaptive", "planned"):
                     raise ValueError("Unknown retrieval mode")
-                engine = agent if mode == "agentic" else answers
+                engine = {"classic": answers, "agentic": agent, "adaptive": adaptive, "planned": planned}[mode]
+                model = payload.get("chatModel")
+                if model is not None and (model not in runtime.CHAT_CHOICES or self.path == "/search"):
+                    raise ValueError()
                 budget = payload.get("searchBudget")
                 if budget is not None and (mode != "agentic" or type(budget) is not int or not 1 <= budget <= 6):
                     raise ValueError()
@@ -129,23 +134,24 @@ class Handler(BaseHTTPRequestHandler):
                         or type(limit) is not int or not 1 <= limit <= 20):
                     raise ValueError()
             except (KeyError, TypeError, ValueError):
-                self.reply(400, {"error": "Invalid query, mode, searchBudget or topK"})
+                self.reply(400, {"error": "Invalid query, mode, chatModel, searchBudget or topK"})
                 return
             enabled = payload.get("diagnostics") is True
-            if self.path == "/ask/stream":
-                self.stream_answer(query.strip(), limit, history, collection, engine, enabled, budget)
+            with runtime.using_model(model):
+                if self.path == "/ask/stream":
+                    self.stream_answer(query.strip(), limit, history, collection, engine, enabled, budget)
+                    return
+                try:
+                    if self.path == "/ask":
+                        results = diagnostics.run(engine, query.strip(), limit, history, collection, enabled=enabled, search_budget=budget)
+                    else:
+                        results = vectors.search(query.strip(), limit, collection=collection, diagnostics=payload.get("diagnostics") is True)
+                except Exception as error:
+                    self.log_error("Search failed (%s)", type(error).__name__)
+                    self.reply(503, {"error": "Search unavailable"})
+                    return
+                self.reply(200, results)
                 return
-            try:
-                if self.path == "/ask":
-                    results = diagnostics.run(engine, query.strip(), limit, history, collection, enabled=enabled, search_budget=budget)
-                else:
-                    results = vectors.search(query.strip(), limit, collection=collection, diagnostics=payload.get("diagnostics") is True)
-            except Exception as error:
-                self.log_error("Search failed (%s)", type(error).__name__)
-                self.reply(503, {"error": "Search unavailable"})
-                return
-            self.reply(200, results)
-            return
         if match:
             try:
                 result = vectors.index(match[1], data, require_source=True)

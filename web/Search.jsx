@@ -1,10 +1,11 @@
+import KnowledgeGap from './KnowledgeGap.jsx'
 import Retrieval, { Scores } from './Retrieval.jsx'
 import { displayPath, citationLocation } from './folder.js'
 import Collection from './Collection.jsx'
 import Answer, { Passage, ClaimEvidence } from './Answer.jsx'
 import React, { useState } from 'react'
 
-export default function Search({ scope, setScope, names, mode }) {
+export default function Search({ scope, setScope, names, mode, chooseMode, chatModel }) {
   const [busy, setBusy] = useState(false)
   const [answer, setAnswer] = useState('')
   const [hits, setHits] = useState([])
@@ -33,7 +34,7 @@ export default function Search({ scope, setScope, names, mode }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query, collection: scope, topK: Number(form.get('limit')),
-          diagnostics: true, ...(asking ? { mode } : {}) })
+          diagnostics: true, ...(asking ? { mode, chatModel } : {}) })
       })
       if (!response.ok) throw new Error()
       const results = await response.json()
@@ -41,7 +42,7 @@ export default function Search({ scope, setScope, names, mode }) {
         setTrace(results.diagnostics)
         setVerification(results.verification)
         if (results.status === 'insufficient_evidence') {
-          setMessage('Insufficient evidence in the indexed documents. Try searching for passages or indexing more material.')
+          setMessage(results.diagnostics?.gap ? 'I couldn’t verify an answer.' : 'Insufficient evidence in the indexed documents. Try searching for passages or indexing more material.')
           return
         }
         setAnswer(results.answer)
@@ -59,7 +60,7 @@ export default function Search({ scope, setScope, names, mode }) {
         ? results.length + ' passages for “' + query + '”'
         : 'No indexed passages. Process a document and select Index chunks.')
     } catch {
-      setMessage(asking ? 'Answer unavailable. Check Python and Ollama with qwen2.5:1.5b, or try Search.' :
+      setMessage(asking ? 'Answer unavailable. Check Spring, Python and your selected Ollama model, or try Search.' :
         'Search unavailable. Check Spring, Python and Ollama, then retry.')
     } finally {
       setBusy(false)
@@ -76,11 +77,22 @@ export default function Search({ scope, setScope, names, mode }) {
       <Collection names={names} value={scope} change={setScope} />
       <label>Max results <input type="number" name="limit" min="1" max="20"
         defaultValue="5" required disabled={busy} /></label>
+      <label>Answer mode
+        <select value={mode} disabled={busy} onChange={e => chooseMode(e.target.value)}>
+          <option value="adaptive">Adaptive</option>
+          <option value="planned">Adaptive + evidence plan (beta)</option>
+          <option value="agentic">Agentic</option>
+          <option value="classic">Classic</option>
+        </select>
+      </label>
       <button disabled={busy} value="ask">Ask</button>{' '}
       <button disabled={busy} value="search">Search</button>
-      <small>{mode === 'agentic' ? 'Agentic Ask chooses a search limit for each question.' : 'Classic Ask uses up to five passages.'} Search returns ranked excerpts.</small>
+      <small>{mode === 'planned' ? 'Checks each side of eligible standalone questions before answering. May add two searches.' :
+        mode === 'adaptive' ? 'Adaptive Ask checks simple questions first and uses Agentic for gaps or comparisons.' :
+        mode === 'agentic' ? 'Agentic Ask chooses a search limit for each question.' : 'Classic Ask uses up to five passages.'} Search returns ranked excerpts.</small>
     </form>
     <div role="status">{message}</div>
+    <KnowledgeGap gap={trace?.gap} />
     <Retrieval data={trace} />
     {metrics && <small aria-label="Search performance">
       {metrics.elapsed} ms round trip · {metrics.documents} unique documents · Highest cosine {metrics.best}

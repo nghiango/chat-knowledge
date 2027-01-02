@@ -286,8 +286,8 @@ def enrich(doc, nodes, hit, words_in_query):
                         rows = sorted(rows, key=lambda r: len(words(r) & words_in_query), reverse=True)[:6]
                     block = "".join(lines[i:i+2] + rows)
                     if len(block) <= 4400:
-                        hit.update(text=node.line + "\n\n" + block, contextStart=bisect_right(doc.ends, node.start),
-                                   contextEnd=bisect_right(doc.ends, end-1))
+                        hit.update(text=node.line + "\n\n" + block, contextStart=min(index, bisect_right(doc.ends, node.start)),
+                                   contextEnd=max(index, bisect_right(doc.ends, end-1)))
                         return
             pos += len(line)
     if node.parent:

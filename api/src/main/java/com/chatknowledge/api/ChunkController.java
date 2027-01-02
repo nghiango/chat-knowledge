@@ -45,22 +45,32 @@ class ChunkController {
 
     @PostMapping
     byte[] process(@PathVariable UUID id) throws IOException, InterruptedException {
+        byte[] data = parse(id);
+        save(id, data, false);
+        return data;
+    }
+
+    byte[] parse(UUID id) throws IOException, InterruptedException {
         Path dir = directory(id);
         String name = Files.readString(dir.resolve("name"));
         String kind = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
         HttpRequest request = rag.request("/parse/" + kind)
                 .timeout(Duration.ofSeconds(30))
                 .POST(HttpRequest.BodyPublishers.ofFile(dir.resolve("content"))).build();
-        byte[] result = rag.send(request);
+        return rag.send(request);
+    }
+
+    private void save(UUID id, byte[] result, boolean index) throws IOException, InterruptedException {
+        Path dir = directory(id);
         Path temp = Files.createTempFile(dir, "chunks-", ".tmp");
         try {
             Files.write(temp, result);
+            if (index) indexBytes(id, result);
             Files.move(temp, dir.resolve("chunks.json"), StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(temp);
         }
-        return result;
     }
 
     @GetMapping("/index")
@@ -72,8 +82,17 @@ class ChunkController {
 
     @PostMapping("/index")
     byte[] index(@PathVariable UUID id) throws IOException, InterruptedException {
+        return indexBytes(id, read(id));
+    }
+
+    void replace(UUID id, byte[] data) throws IOException, InterruptedException {
+        // Keep the previous chunks readable until the embedding transaction succeeds.
+        save(id, data, true);
+    }
+
+    private byte[] indexBytes(UUID id, byte[] data) throws InterruptedException {
         return rag.send(rag.request("/index/" + id)
                 .timeout(Duration.ofMinutes(5))
-                .POST(HttpRequest.BodyPublishers.ofByteArray(read(id))).build());
+                .POST(HttpRequest.BodyPublishers.ofByteArray(data)).build());
     }
 }

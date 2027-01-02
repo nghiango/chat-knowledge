@@ -1,8 +1,122 @@
-# Chat Knowledge 1.13.0
+# Chat Knowledge 1.31.0
 
 This release targets one person running a local library. Keep the app on loopback.
 It has no login or TLS. Local processes can access the API. Use trusted documents
 and check citations before relying on generated answers.
+
+## Changes in 1.31
+
+- Added optional local cross-encoder scoring for expanded Markdown passages, with duplicate handling and score diagnostics. Use `make up-semantic` to enable it and `make` to return to standard ranking.
+- Added `make compare-ranking` for paired Qwen 3 4B runs without evidence planning, plus a same-candidate retrieval comparison. The existing planner study remains separate.
+- The 635-document run improved from 53 to 56 passes out of 106 overall. Holdout passes fell from 13 to 10 out of 24. Standard ranking remains the default.
+
+## Changes in 1.30
+
+- The opt-in **Adaptive + evidence plan (beta)** mode can search for two related facts independently, select a passage for each before drafting and verify the combined answer. Chat and Search expose both lookups and their checks.
+- `make compare-study` evaluates Qwen 2.5 1.5B and Qwen 3 4B on matching Markdown snapshots. The paired report includes holdout and multi-document results, plan acceptance, claim support and response times.
+- Existing defaults and stored data are unchanged. Extra planning can increase latency.
+
+## Changes in 1.29
+
+- Added a 108-question Adaptive study with separate development and holdout scores. Run `make evaluate-study STUDY_SPLIT=all` for a release baseline.
+- Reports track evidence marker recall, answer completeness, factual support, citation locations, latency and likely failure stages. Compatible reruns identify regressions and save local history.
+- Existing chat behavior, model defaults and stored documents are unchanged. The study requires a separate local Qwen 3 8B reviewer.
+
+## Changes in 1.28
+
+- Adaptive can connect a saved change with a later action and cite each step. It can explain the existing-item outcome of a named write-if-absent rule.
+- Chat and Search show when these checks run. Only verified replacements reach the answer. Agentic remains the default.
+- The semantic report counts accepted refinements and compares shared questions against the saved v1.27 run.
+
+## Changes in 1.27
+
+- Chat and Search explain likely documentation gaps, incomplete coverage, retrieval misses and verification failures. Related notes appear separately from answer sources.
+- Adaptive checks exact identifiers, simple quoted symbols and Java guarded waits against the current scoped index before generating. Eligible matches outside the initial shortlist can supply additional evidence.
+- The semantic evaluation compares against the saved v1.26 run and counts early stops and additional index matches. Existing indexes, model choices and browser defaults stay in place.
+
+## Changes in 1.26
+
+- Adaptive can retry a weak standalone explanation with technical synonyms and return verified Markdown excerpts. The lookup stays in the selected collection.
+- Chat shows the alternative search in progress. Retrieval details separate total searches from the agent’s search budget.
+- The semantic report tracks replacement attempts and compares both grades to a saved v1.25 run. Model defaults and existing indexes are unchanged.
+
+## Changes in 1.25
+
+- Compare pattern and semantic grades on the same Adaptive answers with `make evaluate-semantic`. The optional reviewer runs locally after both answer models finish.
+- Inspect per-claim support and likely causes of incomplete answers. Run `make check-semantic` to test the reviewer against controlled examples.
+- No changes to live answer generation, model defaults or the index.
+
+## Changes in 1.24
+
+- Adaptive gives eligible exact technical names priority and keeps table headers with matched rows. Related neighboring sections can share one source range.
+- Markdown excerpt selection preserves wrapped explanations and short consequences across paragraph breaks.
+- The Adaptive comparison now reads a saved v1.23 report. Existing indexes and model choices remain usable.
+
+## Changes in 1.23
+
+- Adaptive can search for missing mechanisms and consequences in standalone Markdown explanations. It can also extract a matching annotation row from a table.
+- Chat shows progress during focused retrieval. Retrieval details list the extra search and excerpt checks.
+- The Adaptive report compares individual outcomes with a saved v1.22 baseline when available. Existing defaults, indexes and collections stay in place.
+
+## Changes in 1.22
+
+- Choose Adaptive in Chat or Search to route comparisons directly to Agentic and retry weak Classic answers. Inspect the route under retrieval details. Existing defaults stay in place.
+- Markdown evidence checks now accept quoted prose that omits paired bold markers when at least five words match exactly. Fenced code retains strict matching.
+- Compare both local models through the complete Adaptive pipeline with `make evaluate-adaptive`. The synthetic quality suite now covers all three modes.
+- No index rebuild or new model is required for ordinary use.
+
+## Changes in 1.21
+
+- Keep related Markdown sentences together in Classic. Let Agentic recover a supported excerpt after its original search and review steps fail to produce an answer.
+- Allow a failed Classic draft to retry by selecting verified source sentences for eligible study questions.
+- Inspect **Answer checks** in the retrieval details and compare stage coverage with `make evaluate-markdown`.
+- Compare the three installed local models on fixed evidence with `make evaluate-generation`. No reindex or model change is required for regular use.
+
+On the 20-question study suite Classic improved from 5 to 13 passes and Agentic held at 10. Classic missed the expected Redis jitter explanation it previously supplied. Agentic declined one more answerable question. Both modes declined all four fictional deployment probes. See [the progress log](PROGRESS.md) for measurement limits and model results.
+
+## Changes in 1.20
+
+- Run `make evaluate-markdown` to compare Classic and Agentic on 24 new questions using the current Markdown index.
+- Review retrieval ranks, answer coverage, source checks and abstentions in `reports/markdown.json`. Missing topics are reported separately.
+- This release adds evaluation only. The live index and production retrieval and answer behavior are unchanged.
+
+## Changes in 1.19
+
+- Check recognized numeric values and units together with the requested entity in cited statements.
+- Require explicit support for ports and ownership. Abstain if an answer fails verification.
+- Remove redundant sources for factual claims and update citation positions.
+- Keep the existing library, embedding model and answer-quality fixtures unchanged.
+
+## Changes in 1.18
+
+- Run `make evaluate-quality` to compare Classic and Agentic on 14 independent questions per mode using a temporary index.
+- Review fact coverage, citation precision, unsupported values and abstention behavior in `reports/quality.json`.
+- This release measures existing behavior. It leaves the production answer and retrieval logic unchanged.
+
+## Changes in 1.17
+
+- Automatic search now compares the first five distinct passages after context expansion. No reindex or additional model is required.
+- Search details show the passage score and original position for rescored results.
+- Compare both versions with `make evaluate-reranking`. Set `PASSAGE_RERANK=0` and run `make` to disable this step.
+
+## Changes in 1.16
+
+- Rebuild a filtered folder or selected documents in one confirmed batch. Track progress and retry failures. Existing indexes remain unchanged on upgrade.
+- Split long passages using structure and vocabulary changes. Keep short captions with code, diagrams and tables when they fit.
+- Retrieve surrounding source text and inspect parent ranges and index context in Documents.
+- Compare saved and rebuilt chunks locally with `make evaluate-chunking`.
+
+## Changes in 1.15
+
+- Choose an installed local answer model from the sidebar. Classic and Agentic share this browser preference. Each request is isolated and new retrieval details identify the selection.
+- Run `make evaluate-models` to compare three generators and two embedding models. The embedding comparison uses temporary indexes.
+- No migration or reindex is required for the existing defaults. Changing the embedding model requires indexing for that model.
+
+## Changes in 1.14
+
+- Agentic verification checks up to four claims together. A partial answer can trigger one recovery search within the selected budget.
+- Conflicting numbers or explicit negation in otherwise matching statements can trigger a warning with both sources. Disputed answers stay out of conversation memory.
+- Retrieval details show response time and Agentic stage timings. Run `make evaluate-latency` for the nine-question study benchmark.
 
 ## Changes in 1.13
 

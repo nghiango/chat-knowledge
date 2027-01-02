@@ -48,6 +48,8 @@ export default function Chunks({ item, processAndIndex }) {
     <div aria-live="polite">
       Chunk {position + 1} of {chunks.length}{chunk.page && ' · Page ' + chunk.page}
       {chunk.section && <small>{chunk.section}</small>}
+      {chunk.parentStart != null && <small>Parent passage · chunks {chunk.parentStart + 1}–{chunk.parentEnd + 1}</small>}
+      {chunk.context && <details><summary>Index context</summary>{chunk.context}</details>}
       <Passage>{chunk.text}</Passage>
     </div>
     <button disabled={!position} onClick={() => setPosition(position - 1)}>Previous</button>{' '}

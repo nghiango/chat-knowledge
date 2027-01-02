@@ -52,24 +52,41 @@ class JobController {
         var type = mapper.getTypeFactory().constructMapType(LinkedHashMap.class, UUID.class, String.class);
         Map<UUID, String> saved = mapper.readValue(Files.readAllBytes(journal), type);
         stages.putAll(saved);
-        stages.replaceAll((id, stage) -> pending(stage) ? "queued" : stage);
+        stages.replaceAll((id, stage) -> stage.startsWith("rebuild") ? "rebuild" : pending(stage) ? "queued" : stage);
         submit();
     }
 
     private void submit() {
         stages.forEach((id, stage) -> {
-            if (pending(stage)) worker.submit(() -> process(id));
+            if (pending(stage)) worker.submit(() -> process(id, stage.startsWith("rebuild")));
         });
     }
 
     @GetMapping
     synchronized Map<UUID, String> status() {
-        return Map.copyOf(stages);
+        var visible = new LinkedHashMap<>(stages);
+        visible.replaceAll((id, stage) -> switch (stage) {
+            case "rebuild" -> "queued";
+            case "rebuild-processing" -> "processing";
+            case "rebuild-indexing" -> "indexing";
+            default -> stage;
+        });
+        return visible;
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.ACCEPTED)
     synchronized Map<UUID, String> enqueue(@RequestBody Set<UUID> ids) throws IOException {
+        return enqueue(ids, false);
+    }
+
+    @PostMapping("/rebuild")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    synchronized Map<UUID, String> rebuild(@RequestBody Set<UUID> ids) throws IOException {
+        return enqueue(ids, true);
+    }
+
+    private Map<UUID, String> enqueue(Set<UUID> ids, boolean rebuild) throws IOException {
         if (ids.isEmpty() || ids.size() > 5000 || ids.stream().anyMatch(Objects::isNull))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         for (UUID id : ids) {
@@ -80,7 +97,7 @@ class JobController {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         var old = status();
         stages.clear();
-        for (UUID id : ids) stages.put(id, "queued");
+        for (UUID id : ids) stages.put(id, rebuild ? "rebuild" : "queued");
         try {
             persist();
         } catch (IOException error) {
@@ -97,8 +114,16 @@ class JobController {
         persist();
     }
 
-    private void process(UUID id) {
+    private void process(UUID id, boolean rebuild) {
         try {
+            if (rebuild) {
+                stage(id, "rebuild-processing");
+                byte[] data = chunks.parse(id);
+                stage(id, "rebuild-indexing");
+                chunks.replace(id, data);
+                stage(id, "done");
+                return;
+            }
             if (!Files.exists(root.resolve(id.toString()).resolve("chunks.json"))) {
                 stage(id, "processing");
                 chunks.process(id);

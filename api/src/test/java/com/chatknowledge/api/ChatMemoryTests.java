@@ -27,8 +27,8 @@ class ChatMemoryTests {
         };
         var controller = new ChatController(root, mapper, rag);
         var id = controller.create().summary().id();
-        controller.send(id, new Message("Redis", 0, "", null, null));
-        controller.send(id, new Message("Redis", 1, null, null, null));
+        controller.send(id, new Message("Redis", 0, "", null, null, null));
+        controller.send(id, new Message("Redis", 1, null, null, null, null));
         controller.reset(id, null);
         controller.rename(id, new Rename("Cache"));
         var reopened = new ChatController(root, mapper, rag);

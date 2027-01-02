@@ -26,7 +26,7 @@ def faithful(answer, source):
 def evaluate(api):
     failed = []
     for query, expected in CASES.items():
-        for mode in ("classic", "agentic"):
+        for mode in ("classic", "agentic", "adaptive"):
             body = json.dumps(dict(query=query, mode=mode, topK=5)).encode()
             request = Request(api.rstrip("/") + "/ask", data=body, headers={"Content-Type": "application/json"})
             with urlopen(request, timeout=320) as response:

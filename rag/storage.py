@@ -51,7 +51,7 @@ def audit(root):
     if journal.exists():
         jobs = json.loads(journal.read_bytes())
         require(isinstance(jobs, dict) and all(str(uuid.UUID(k)) == k and v in
-                ("queued", "processing", "indexing", "done", "failed") for k, v in jobs.items()),
+                ("queued", "processing", "indexing", "rebuild", "rebuild-processing", "rebuild-indexing", "done", "failed") for k, v in jobs.items()),
                 "Invalid job journal")
     stale = []
     for _, name in runtime.MODELS.values():

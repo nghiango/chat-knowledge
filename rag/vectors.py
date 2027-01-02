@@ -9,6 +9,7 @@ from threading import Lock
 from contextlib import closing
 from pathlib import Path
 from urllib.request import Request, urlopen
+from urllib.error import URLError
 
 import sqlite_vec
 
@@ -17,6 +18,9 @@ import sections
 import hierarchy
 import glossary
 import retrieval
+import markdown_context
+import passage
+import semantic_rank
 import runtime
 
 MODEL = runtime.EMBED_MODEL
@@ -116,7 +120,7 @@ def status(document, revision):
 
 def indexed_text(chunk):
     heading = chunk.get("section", "")
-    return heading + "\n" + chunk["text"] if heading else chunk["text"]
+    return "\n".join(filter(None, (heading, chunk.get("context"), chunk["text"])))
 
 
 def index(document, data, *, require_source=False):
@@ -127,7 +131,15 @@ def index(document, data, *, require_source=False):
     records = []
     for start in range(0, len(chunks), 8):
         batch = chunks[start:start+8]
-        for chunk, vector in zip(batch, embed([indexed_text(c) for c in batch]), strict=True):
+        texts = [indexed_text(c) for c in batch]
+        try:
+            embeddings = list(embed(texts))
+        except (URLError, TimeoutError) as error:
+            # Retry only a transient timeout, before publishing any rows for this file.
+            if not isinstance(getattr(error, "reason", error), TimeoutError):
+                raise
+            embeddings = list(embed(texts))
+        for chunk, vector in zip(batch, embeddings, strict=True):
             records.append((vector, document, chunk["index"], chunk["page"],
                             chunk["text"], revision, MODEL))
     with WRITE_LOCK, closing(connect()) as db, db:
@@ -164,7 +176,7 @@ def remove(document):
             clear_document(db, document)
 
 
-def search(query, limit, *, hybrid=True, collection=None, diagnostics=False, expand=True, stages=None):
+def search(query, limit, *, hybrid=True, collection=None, diagnostics=False, expand=True, stages=None, markdown_query=None, audit=None):
     with closing(connect()) as db:
         # Filter before ranking so stale matches cannot displace valid results.
         db.execute("CREATE TEMP TABLE sources(id TEXT PRIMARY KEY, revision TEXT, name TEXT, folder TEXT)")
@@ -188,6 +200,8 @@ def search(query, limit, *, hybrid=True, collection=None, diagnostics=False, exp
                 continue
             db.execute("INSERT INTO sources VALUES (?, ?, ?, ?)", (document, digest.hexdigest(), name, relative))
         if not db.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
+            if audit is not None:
+                audit.scan(db, [], [])
             return []
         terms = hierarchy.request(query) if hybrid and expand else set()
         page = hierarchy.page_number(query) if terms else 1
@@ -205,13 +219,35 @@ def search(query, limit, *, hybrid=True, collection=None, diagnostics=False, exp
         """, (vector, MODEL, -1 if hybrid else limit))
         candidates = [dict(row) for row in rows]
         ids = [row.pop("vectorId") for row in candidates]
+        if audit is not None:
+            audit.scan(db, candidates, ids)
         if not hybrid:
             return candidates
         active = retrieval.DEFAULTS if stages is None else stages
+        requested = limit
+        semantic = not terms and semantic_rank.active(query)
+        if semantic:
+            limit = max(limit, semantic_rank.WINDOW)
+        if markdown_query and markdown_context.technical(markdown_query):
+            limit = max(limit, 12)
+        rerank_passages = (passage.ENABLED and active == {"auto"} and not retrieval.rerank.URL
+                           and "\n" not in query and not ranking.identifiers(query))
+        if rerank_passages:
+            limit = max(limit, passage.WINDOW)
         hits = retrieval.select(db, candidates, ids, query, limit, diagnostics, active,
                                 lambda phrase: (query_vector(MODEL, phrase), MODEL))
         documents = {}
-        results = contextualize(db, hits, query, documents, expand)
+        # Several high-ranking children can resolve to the very same parent.
+        # Preserve rank order and backfill from deeper candidates only on collisions.
+        results = contextualize(db, [dict(h) for h in hits], query, documents, expand)
+        if len(results) < len(hits) and len(hits) == limit and len(candidates) > limit:
+            deeper = retrieval.select(db, candidates, ids, query, min(2*limit, len(candidates)),
+                                      diagnostics, active, lambda phrase: (query_vector(MODEL, phrase), MODEL))
+            selected = {(h["documentId"], h["chunkIndex"]) for h in hits}
+            extra = [h for h in deeper if (h["documentId"], h["chunkIndex"]) not in selected]
+            seen = {(h["documentId"], h["text"]) for h in results}
+            results.extend(h for h in contextualize(db, extra, query, documents, expand)
+                           if (h["documentId"], h["text"]) not in seen)
         if terms:
             outline = find_outline(db, candidates, terms, diagnostics, documents, page)
             if outline:
@@ -219,7 +255,25 @@ def search(query, limit, *, hybrid=True, collection=None, diagnostics=False, exp
                                        (outline["documentId"], outline["chunkIndex"])]
             elif page > 1:
                 return []
-        return results[:limit]
+        if rerank_passages:
+            results = passage.order(query, results)
+        if markdown_query:
+            ordered = markdown_context.exact_order(markdown_query, results)
+            results, seen = [], set()
+            for hit in ordered:
+                doc = documents.get(hit["documentId"])
+                if doc and not hit.get("structure"):
+                    markdown_context.enrich(doc, hit, markdown_query)
+                # Distinct chunks may resolve to the same row after header restoration.
+                identity = hit["documentId"], hit["text"]
+                if identity not in seen:
+                    seen.add(identity)
+                    results.append(hit)
+                    if len(results) == requested and not semantic:
+                        break
+        if semantic:
+            results = semantic_rank.apply(query, results)
+        return results[:requested]
 
 
 def find_outline(db, candidates, terms, diagnostics, documents, page):
@@ -287,6 +341,7 @@ def current_document(db, key):
 
 def contextualize(db, hits, query, documents, expand):
     results = []
+    seen = set()
     words = set(ranking.terms(query))
     for hit in hits:
         if hit["filename"].lower().endswith(".md"):
@@ -301,7 +356,9 @@ def contextualize(db, hits, query, documents, expand):
             path, text, first, last = doc.locate(index, words, snippet.split("\n")[-1])
             if path:
                 hit["section"] = path
-            if path and text.strip() and not ranking.subject(query) and not ranking.identifiers(query):
+            grouped = doc.parents[index][0] != doc.parents[index][1]
+            if ((path or grouped) and text.strip() and not ranking.identifiers(query)
+                    and (not ranking.subject(query) or (grouped and not snippet))):
                 hit["text"] = text
                 hit["contextStart"], hit["contextEnd"] = first, last
                 if expand:
@@ -309,5 +366,8 @@ def contextualize(db, hits, query, documents, expand):
                 if "ranking" in hit:
                     reason = ranking.evidence(query, hit)
                     hit["ranking"].update(evidence=reason, eligible=reason in ranking.ACCEPTED)
-        results.append(hit)
+        identity = (hit["documentId"], hit["text"])
+        if identity not in seen:
+            seen.add(identity)
+            results.append(hit)
     return results

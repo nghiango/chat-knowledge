@@ -26,7 +26,9 @@ class ChatController {
     record Answer(String status, String answer, List<Source> sources, String mode, Integer searches, Map<String, Object> diagnostics,
                   Memory memory, Verification verification) {}
     record Claim(String text, List<Integer> citations, String method) {}
-    record Verification(List<Claim> claims, int removed, List<String> missing, boolean partial) {}
+    record Statement(String documentId, String filename, String text) {}
+    record Verification(List<Claim> claims, int removed, List<String> missing, boolean partial,
+                        List<List<Statement>> conflicts) {}
     record Memory(String topic, String intent, List<String> entities, List<String> items, String code) {}
     record Turn(String query, Answer result, String collection, Map<String,String> revisions) {}
     record Prepared(HttpRequest http, int start) {}
@@ -38,7 +40,7 @@ class ChatController {
     }
     private static String key(String collection) { return collection == null ? "*" : ":" + collection; }
     record Rename(String title) {}
-    record Message(String query, int expectedTurns, String collection, String mode, Integer searchBudget) {}
+    record Message(String query, int expectedTurns, String collection, String mode, Integer searchBudget, String chatModel) {}
 
     private final Path root;
     private final ObjectMapper mapper;
@@ -172,13 +174,14 @@ class ChatController {
         var payload = new HashMap<String, Object>();
         payload.put("query", query);
         payload.put("diagnostics", true);
+        if (request.chatModel() != null) payload.put("chatModel", request.chatModel());
         if (request.searchBudget() != null) {
             if (!"agentic".equals(request.mode()) || request.searchBudget() < 1 || request.searchBudget() > 6)
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
             payload.put("searchBudget", request.searchBudget());
         }
         if (request.mode() != null) {
-            if (!Set.of("classic", "agentic").contains(request.mode()))
+            if (!Set.of("classic", "agentic", "adaptive", "planned").contains(request.mode()))
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
             payload.put("mode", request.mode());
         }

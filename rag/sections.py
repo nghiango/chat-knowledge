@@ -50,42 +50,17 @@ def boundaries(text):
 
 
 def markdown(text):
-    starts, fences = boundaries(text)
-    starts.append((len(text), ""))
-    f = 0
-    for (start, path), (stop, _) in zip(starts, starts[1:]):
-        while start < stop:
-            # Keep short sections and question/answer pairs intact.
-            window = text[start:min(start + 1600, stop)]
-            end = start + token_end(window, BUDGET)
-            if end < stop:
-                end = min(end, start + SIZE)
-                for delimiter in ("\n\n", "\n", ". ", " "):
-                    pos = text.rfind(delimiter, start + (end-start)//2, end)
-                    if pos >= 0:
-                        end = pos + len(delimiter)
-                        break
-            while f < len(fences) and fences[f][1] <= start:
-                f += 1
-            while f < len(fences) and fences[f][0] < end:
-                left, right = fences[f]
-                if right > end:
-                    if left > start:
-                        end = left
-                    elif right - start <= 2400 and token_end(text[start:right], 640) == right-start:
-                        end = right
-                    break
-                f += 1
-            part = text[start:end]
-            if part.strip():
-                yield path, part
-            start = end
+    from chunking import markdown as split
+    for chunk in split(text):
+        yield chunk["section"], chunk["text"]
 
 
 class Document:
     """Resolve child offsets back to the section without rewriting a legacy index."""
 
     def __init__(self, chunks):
+        self.parents = [(chunk.get("parentStart", i), chunk.get("parentEnd", i))
+                        for i, chunk in enumerate(chunks)]
         self.offsets = []
         self.ends = []
         parts = []
@@ -120,6 +95,11 @@ class Document:
         best = max(range(first, last+1), key=relevance)
         start, end = bounds(best)
         path = self.starts[best][1]
+        # Parent metadata is advisory. Revalidate it against reconstructed source boundaries.
+        lo, hi = self.parents[index]
+        if (0 <= lo <= index <= hi < len(self.ends) and lo != hi and start <= self.offsets[lo]
+                and self.ends[hi] <= end and self.ends[hi]-self.offsets[lo] <= 3000):
+            return path, self.text[self.offsets[lo]:self.ends[hi]], lo, hi
         # Extend by at most one neighboring child per side, inside this section.
         low = max(start, self.offsets[max(0, index-1)], left-400)
         high = min(end, self.ends[min(len(self.ends)-1, index+1)], right+400)

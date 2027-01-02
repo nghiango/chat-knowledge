@@ -422,3 +422,345 @@ Each row measures the first passage containing the expected markers across 36 st
 - [x] Passed 110 Python tests, 10 frontend tests, Spring tests and production builds. The isolated Compose suite checked saved claim references, cancellation, scoped memory, backup, restore and persistence. Mobile Chrome checked a live JMM citation and a partial answer with an unknown second topic, using simulated chat storage.
 - [x] The first technical run lost the garbage collection definition after a generated draft failed review. Added an exact-heading rule for emphasized summaries using the topic or a known alias. Tested indented source bullets and rejection of unrelated headings. Verified the direct quote against the local index.
 - [x] Final deployment passed all 17 technical checks, four evidence fixtures, 14 hierarchy checks and the conversation evaluation. The checks measure selected concepts and citation behavior. Model judgments remain fallible.
+
+## v1.14.0 · Answer quality and performance
+
+- [x] Group up to four claims per call with separate verdicts and bounds checks. Omit malformed or unsupported decisions. A test verifies that three paraphrases use one call and a rejected claim is absent from the answer.
+- [x] Detect explicit negation and single numeric disagreements between otherwise matching statements in different retrieved documents. Show both sources, mark the answer partial and skip memory for disputed results.
+- [x] Allow one additional scoped search for an incomplete verified subset within the existing budget. Fall back to the supported subset when recovery adds no evidence. Keep completed reviews out of recovery.
+- [x] Expose server duration, accumulated stage times and dedicated claim call counts. Added make evaluate-latency for reproducible local study runs.
+- [x] First v1.14 measurement passed 8/9 in 21.18 s. The JDK/JRE draft dropped a runtime detail and triggered an unnecessary retry. Added extraction for paired roles in the same glossary passage, retaining multiline qualifications. Verified both entries in one search on the local library.
+- [x] The conversational regression check caught a batch rejecting all three JMM visibility claims. Added one independent recheck for the strongest source match when every verdict is negative. The local test recovered a partial response with a cited statement on visibility and ordering. The marker check does not require a full explanation.
+- [x] Passed 120 Python and 10 frontend tests, Spring tests and isolated Docker checks including persisted timings, scoped memory, backup and restore. Headless Chrome at 375 px verified the warning, source links and timing details with simulated conflicting documents.
+
+| Local study run | Marker and citation checks | Median | Total | JDK/JRE |
+| --- | ---: | ---: | ---: | ---: |
+| v1.13 | 9/9 | 617 ms | 15,236 ms | 4,525 ms |
+| v1.14 after paired extraction | 9/9 | 556 ms | 11,273 ms | 486 ms |
+| v1.14 deployed | 9/9 | 535 ms | 10,899 ms | 482 ms |
+
+One pass per build on the existing study index. JDK/JRE accounts for 4,043 ms of the 4,337 ms reduction from baseline to deployment. Marker and citation checks do not establish factual accuracy or a general batching speedup.
+
+- [x] Deployed build passed 17 technical cases, four evidence fixtures, 14 hierarchy cases and the conversational checks.
+
+## v1.15.0 · Local model selection and benchmarking
+
+- [x] Installed local qwen3:4b and qwen3:8b. Exposed installed presets in the sidebar with browser persistence, isolated per-request selection for both answer modes, and model names in retrieval diagnostics. Qwen3 runs without thinking output to preserve the JSON response budget.
+- [x] Added make evaluate-models and saved the original comparison in reports/models.json. The local study library had 635 documents and 7,467 chunks. Each encoder built a temporary index from the same 37 complete documents and 509 chunks. Matching fingerprints were verified. No production index was replaced.
+- [x] Kept qwen2.5:1.5b and all-minilm as defaults. The larger generators were slower, and neither improved the original check count. Qwen3 embedding found one more top-ranked marker but tied on top-five retrieval and took longer to index and search.
+
+| Generator | Study | Fixtures | Median | Total | Model on disk | Loaded size |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| qwen2.5:1.5b | 7/7 | 4/4 | 1.023 s | 18.841 s | 0.99 GB | 1.35 GB |
+| qwen3:4b | 6/7 | 4/4 | 2.781 s | 69.874 s | 2.50 GB | 3.86 GB |
+| qwen3:8b | 7/7 | 3/4 | 5.368 s | 90.969 s | 5.23 GB | 5.77 GB |
+
+The seven study questions used the full active library. Four fixtures used a fixed local passage. Timings exclude model warm-up. The 4B model abstained on Kafka retry deduplication. The 8B model correctly stated that closing time was unspecified, but the app labeled it answered. The original score reflects that status failure. Added a conservative check for standalone lack-of-evidence messages. No unsupported conclusion was observed on that fixture.
+
+| Embedding model | Top 1 | Top 5 | Top 10 | MRR | Median query | Index time | Index size |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| all-minilm | 17/36 | 25/36 | 28/36 | .562 | 51.7 ms | 13.8 s | 3.10 MB |
+| qwen3-embedding:0.6b | 18/36 | 25/36 | 27/36 | .589 | 80.0 ms | 67.9 s | 5.74 MB |
+
+The sample uses query-term overlap and a fixed background subset. Some targets can be absent. These single runs use phrase checks and expected abstention status. Direct extractions can skip generation, and partial answers can pass. Loaded sizes are Ollama snapshots, not peak system memory.
+
+- [x] Rechecked the closing-time fixture with 8B after deployment. It returned insufficient_evidence with no sources and no memory entry. Retained the original comparison above.
+- [x] Passed 126 Python tests, 10 frontend tests, Spring tests, isolated Docker integration, 17 technical checks, four evidence fixtures, conversational checks and 14 hierarchy checks. Mobile Chrome verified model persistence and requests to Chat and Search with simulated chat storage.
+
+## v1.16.0 · Structure-aware chunking and folder rebuilds
+
+- [x] Use vocabulary changes and document boundaries to split long text. Preserve captions, tables and fenced examples when they fit. No additional model is required.
+- [x] Add source-derived indexing context and bounded Markdown parent ranges. Collapse duplicate passages and fill remaining search slots from lower ranks.
+- [x] Add confirmed rebuilds for selections and filtered folders, per-file progress, restart recovery and retry after embedding timeouts. Preserve original files and keep existing chunks on upgrade.
+- [x] Add a repeatable saved-versus-rebuilt benchmark and document migration and recovery in README.
+- [x] Passed 133 Python tests, 10 frontend tests, Spring tests and isolated Docker checks. Chrome verified selected and visible rebuild requests, index context, parent ranges and progress with simulated documents.
+- [x] Deployed locally and passed four evidence checks, 17 technical checks, conversational checks and 14 hierarchy checks on existing chunks.
+
+- [x] Compared a local SQLite snapshot with a temporary rebuild of the same 635 documents using all-minilm. The live library was left unchanged. See `reports/chunking.json` for individual timings and ranks.
+
+| Index | Chunks | Top 1 | Top 5 | Top 10 | MRR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Saved | 7,467 | 30/36 | 33/36 | 36/36 | .880 |
+| Rebuilt | 10,668 | 28/36 | 35/36 | 35/36 | .853 |
+
+Five questions improved, five declined and 26 were unchanged. Ranks refer to the first passage matching an expected phrase. These checks do not measure generated answer quality. Keep the current index by default and test individual folders before wider migration.
+
+- What is garbage collection? — 1 → 2
+- How do Kafka producers avoid duplicate messages when retrying? — 7 → 3
+- What is the difference between volatile and synchronized in Java? — 1 → 3
+- Why does Java use both JDK and JRE? — 2 → 1
+- Kafka retries and deduplication — 6 → 5
+- Redis TTL expiry — 1 → 3
+- How do I prevent stale reads in Java? — 9 → outside top 10
+- Spring DI benefits — 2 → 1
+- When is a Java object eligible for GC? — 4 → 2
+- What does CAS do in concurrency? — 1 → 2
+
+## v1.17.0 · Passage reranking
+
+- [x] Start a controlled comparison on a private snapshot of the saved index and a temporary rebuild. Keep the live library unchanged.
+- [x] Rerank the first five distinct passages after context expansion. Preserve top-five membership, exact identifiers and section outlines.
+- [x] Expose ranking contributions and compare against v1.16 on both indexes.
+- [x] Verify tests, deploy and run live retrieval checks.
+
+### v1.17 retrieval results
+
+Compared the same 36 questions before and after reranking on 635 documents with all-minilm. The saved and rebuilt runs replayed distinct passages from each index. A separate Docker comparison checks the live saved index. Reports are local in `reports/reranking-replay.json` and `reports/reranking.json`.
+
+| Index | First match at #1 | Top 5 | Top 10 | MRR |
+| --- | ---: | ---: | ---: | ---: |
+| Saved, 7,467 chunks | 30 → 32 | 33 → 33 | 36 → 36 | .880 → .908 |
+| Temporary rebuild, 10,668 chunks | 28 → 30 | 35 → 35 | 35 → 35 | .853 → .885 |
+
+- Saved chunks improved for JDK/JRE and Spring DI benefits. Rebuilt chunks improved for garbage collection and volatile versus synchronized. All other first matching ranks stayed the same.
+- The initial keyword-only experiment displaced direct definitions. Preserving direct extractions fixed that regression. Promoting only the winner keeps the order of supporting evidence stable.
+- These are passage marker checks on the tuning set. They cannot establish answer quality on unseen questions. The benchmark requests ten results. Smaller requests can use a different retrieval depth and candidate pool.
+- Existing indexes and originals remain untouched. No new model is required. Set `PASSAGE_RERANK=0` and run `make` to turn off this pass.
+
+- Single-term definition questions retain their original order. This fixed a Java answer regression that passage markers missed. The final Docker run matched the saved-index replay question by question. Median retrieval was 516 ms before and 512 ms after in that run.
+- Verified 143 Python tests, 10 frontend tests, Spring tests, isolated Docker integration and Chrome Search diagnostics. The final deployment passed four evidence fixtures, 17 technical checks, conversation checks and 14 hierarchy checks.
+
+## v1.18.0 · Independent answer-quality evaluation
+
+- [x] Review existing checks and separate the evaluation from the 36 ranking questions.
+- [x] Run both answer modes against a temporary technical library with distractors and missing facts.
+- [x] Check fact completeness, source identity, unsupported claims and abstention. Test the evaluator against deliberately flawed answers.
+- [x] Publish the local report and verify the release.
+
+### v1.18 first Docker run
+
+Ran `make evaluate-quality` with all-minilm and qwen2.5:1.5b. The nine synthetic documents and 14 questions per mode are independent of the 36 ranking questions. The local report is `reports/quality.json`.
+
+| Mode | Cases passed | Requested facts supported | Valid citations | Correct abstentions | False abstentions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Classic | 9/14 | 8/12 | 8/11 | 4/4 | 3/10 |
+| Agentic | 8/14 | 12/12 | 13/22 | 1/4 | 0/10 |
+
+Agentic assigned Larch's retention period to Cedar, supplied an undocumented owner and treated Cedar's cache duration as a port number. Classic missed three answerable questions. Both modes included unnecessary citations. These observations are specific to this small synthetic suite. The evaluator uses known fact patterns and cannot detect every unsupported claim.
+
+Passed 150 Python tests, 10 frontend tests, Spring tests and isolated Docker integration including backup, restore and persistence. Verified the deployed evaluator on both modes without changing the user's library or chat history.
+
+## v1.19.0 · Evidence checks for factual answers
+
+- [x] Preserve the v1.18 report and trace unsupported quantities and redundant citations.
+- [x] Verify entities, properties and units against each claim's citations in both modes.
+- [x] Check failure handling, source remapping and regressions.
+- [x] Deploy and compare with the unchanged v1.18 evaluation suite.
+
+### v1.19 Docker comparison
+
+Verified identical fixture documents, questions, expected facts, all-minilm embeddings and qwen2.5:1.5b generation. The local comparison is in `reports/quality-comparison.json`. The original report is in `reports/quality-v1.18.json`.
+
+| Mode | Cases passed | Supported facts | Valid citations | Correct abstentions | Unsupported answers flagged |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Classic | 9 → 11 of 14 | 8 → 8 of 12 | 8/11 → 8/8 | 4 → 4 of 4 | 0 → 0 |
+| Agentic | 8 → 14 of 14 | 12 → 12 of 12 | 13/22 → 13/13 | 1 → 4 of 4 | 3 → 0 |
+
+No previously passing case regressed. Classic still abstained on audit retention, queue identity and the combined retry count and delay. These are regression results on a small known suite. Single-entity detection and unit matching are heuristic. Cross-sentence references, ambiguous names and conversions remain limitations.
+
+Passed 158 Python tests, 10 frontend tests, Spring tests, isolated Docker integration, four evidence fixtures, 17 technical checks, 14 hierarchy checks and the conversational suite. Deployed locally without rebuilding the personal index.
+
+## v1.20.0 · Real-world Markdown evaluation
+
+- [x] Inspect indexed file coverage and previous retrieval and answer fixtures.
+- [x] Isolate current Markdown revisions and define a new Java, Spring, Kafka and Redis evaluation.
+- [x] Compare Classic and Agentic retrieval, fact coverage, source provenance and abstention.
+- [x] Verify the deployment and record results and limitations.
+
+### v1.20 Markdown baseline
+
+Ran `make evaluate-markdown` on 635 current Markdown files with all-minilm and qwen2.5:1.5b. No questions were skipped. A separate search returned all expected markers together at rank one for 14/20 study questions and in the top five for 19/20. The Java wait-loop question missed the top ten.
+
+| Topic | Retrieval top 5 | Classic checks passed | Agentic checks passed |
+| --- | ---: | ---: | ---: |
+| Java | 4/5 | 1/5 | 4/5 |
+| Spring | 5/5 | 2/5 | 2/5 |
+| Kafka | 5/5 | 1/5 | 2/5 |
+| Redis | 5/5 | 1/5 | 2/5 |
+
+Both modes declined all four fictional deployments. Classic declined 10 study questions and Agentic declined three. All returned citation texts matched their saved Markdown ranges after correcting the evaluator for legacy chunk overlap. These checks measure pattern coverage and source provenance. They can miss paraphrases and do not establish factual correctness. A separate search can retrieve different evidence from the answer pipeline.
+
+The final run supersedes the initial run. Classic passed six study questions initially and five on repeat, so individual answers can vary. Inspect the evidence supplied to generation and the reasons for rejection before changing the splitter. See `reports/markdown-results.md` and `reports/markdown.json`.
+
+Passed 166 Python tests, 10 frontend tests, Spring tests and isolated Docker integration. Verified the deployed command end to end. The evaluator retries a timed-out answer once and keeps the previous report on failure. No user files were reindexed or chats saved.
+
+## v1.21.0 · Answer quality and model comparison
+
+- [x] Preserve the v1.20 Markdown results and confirm all three local models are installed.
+- [x] Trace context selection, generation and rejection on the existing evaluation questions.
+- [x] Improve Markdown evidence assembly and answer completeness without relaxing source verification.
+- [x] Compare generation models with identical evidence. Verify both production modes and record regressions.
+
+### v1.21 fixed-evidence comparison
+
+On a temporary snapshot of 635 Markdown documents, each model received identical excerpts for 20 study questions and four fictional deployment probes. Each had one generation attempt without planner, direct extraction or answer retries. The same quote and grounding checks applied to each. Timing includes model loading when needed and excludes retrieval.
+
+| Model | Study passes | Explicit probe refusals | Median time |
+| --- | ---: | ---: | ---: |
+| qwen2.5:1.5b | 4/20 | 1/4 | 3.90 s |
+| qwen3:4b | 7/20 | 4/4 | 3.76 s |
+| qwen3:8b | 8/20 | 4/4 | 9.75 s |
+
+The 1.5B model's three other probe drafts were blocked by verification. The 4B model declined nine answerable questions. The 8B model had eight study drafts fail verification. Results apply to this corpus, prompt and run. Kept the default model unchanged. See `reports/generation-results.md` and `reports/generation.json`.
+
+### v1.21 deployed Markdown results
+
+Replayed the same study and fictional deployment questions with qwen2.5:1.5b and all-minilm. The labels and expected patterns matched the v1.20 report. The independent search still had 19/20 top-five matches.
+
+| Mode | Study checks passed | Answerable questions declined | Correct probe abstentions | Invalid source locations |
+| --- | ---: | ---: | ---: | ---: |
+| Classic | 5 → 13 of 20 | 10 → 1 | 4 → 4 of 4 | 0 → 0 |
+| Agentic | 10 → 10 of 20 | 3 → 4 | 4 → 4 of 4 | 0 → 0 |
+
+- Classic passed nine questions it previously missed. It lost the Redis jitter question because its answer lacked the expected simultaneous-expiry or stampede wording even though the source matched. Nine of twelve source-selection retries passed the complete study check.
+- The initial longer Agentic context dropped the study score to 6/20. Restoring the original synthesis path recovered all previously passing questions. The four new recovery attempts produced no additional approved answers. The Kafka outbox case changed from an incomplete answer to an abstention.
+- All markers reached a generation context on 19 Classic and 18 Agentic questions. One Agentic request for the Spring rollback question needed a timeout retry. These are pattern checks on a small known suite. Source provenance does not guarantee semantic correctness.
+- The controlled synthetic suite stayed at 11/14 Classic and 14/14 Agentic. Passed 176 Python tests, 10 web tests, Spring tests, isolated Docker integration, four evidence fixtures, 17 technical cases, 14 hierarchy checks and conversation checks. Verified the deployed Answer checks panel in mobile-width Chrome.
+- Local reports are in `reports/markdown-results.md`, `reports/markdown.json`, `reports/markdown-v1.20.json` and `reports/generation-results.md`. No personal documents or embeddings were rebuilt.
+
+## v1.22.0 · Adaptive answers
+
+- [x] Preserve the v1.21 baseline and identify the Chat, Search and diagnostics integration points.
+- [x] Route straightforward questions through Classic and escalate missing or incomplete evidence.
+- [x] Compare 1.5B and 4B with full Adaptive generation and verification.
+- [x] Verify routing, streaming, grounding, deployment and regressions.
+
+### v1.22 results
+
+Adaptive is opt-in. Chat and Search share the mode. Comparisons and multi-part requests can go directly to Agentic. Single questions start with Classic and can escalate when available evidence warrants another attempt. Only final answers enter chat history. Verification allows an exact prose quote to omit paired Markdown bold markers.
+
+| Adaptive model | Study | Correct abstentions on probes | Invalid citation locations | Classic only | Escalated | Median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| qwen2.5:1.5b | 13/20 | 4/4 | 0 | 19 | 5 | 4.8 s |
+| qwen3:4b | 13/20 | 4/4 | 0 | 9 | 15 | 18.7 s |
+
+- Both runs used one snapshot of 635 Markdown files. Each declined one study question. No case took the direct Agentic route in this suite. Timings include model loading and overlap with other local tests.
+- The 1.5B outcomes matched v1.21 Classic on every question. The previous Agentic score was 10/20. Compared with Classic, 4B gained Java erasure, Kafka poison messages and Redis SET NX but lost Kafka ordering, Redis Lua and RDB versus AOF.
+- Both missed Java wait loops, Spring @Qualifier, Kafka transactional outbox and Redis expiration jitter. Passing verification can leave a key concept unanswered. Pattern checks can also miss valid paraphrases. Keep Agentic and 1.5B as the defaults pending better coverage checks.
+- Synthetic quality scored 11/14 Classic, 14/14 Agentic and 14/14 Adaptive. Adaptive covered all 12 expected facts and declined all four unsupported questions.
+- Reproduce with `make evaluate-adaptive` and `make evaluate-quality`. Local reports are in `reports/adaptive-results.md`, `reports/adaptive.json` and `reports/quality.json`. No live index rebuild.
+- Passed 184 Python tests, 10 web tests, Spring build and tests, isolated Docker integration, mobile Chrome mode persistence and PECS search, four evidence fixtures, technical, conversation and hierarchy regressions. One embedding call timed out during the first technical run. The full retry passed. Deployed locally on port 5173.
+
+## v1.23.0 · Answer completeness
+
+- [x] Preserve the v1.22 comparison and inspect seven missed study questions.
+- [x] Detect missing explanation details and retrieve targeted evidence in Adaptive.
+- [x] Check grounding, collection isolation, regressions and both models.
+
+### v1.23 results
+
+- Adaptive checks standalone explanations against question-derived mechanism and outcome terms. It can run one extra scoped search and select grounded excerpts. Follow-ups with history retain their existing route. Chat shows progress and retrieval details include the new checks.
+- The full run on 635 Markdown files improved qwen2.5:1.5b from 13 to 14 of 20 (Redis SET NX), and qwen3:4b from 13 to 15 (Kafka outbox and Redis RDB versus AOF). Both retained all previous passes, declined all four negative probes and had zero invalid citation locations. These pattern checks cannot establish factual accuracy.
+- The full run started before the annotation lookup was added. A separate recheck on 635 files passed Spring @Qualifier and the unsupported Spring probe with both models. These results are separate from the full scores. Java wait loops and Redis jitter remain shared misses. The smaller model also missed type erasure, outbox and poison messages. The larger model missed Kafka ordering and Redis Lua atomicity.
+- Adaptive and Agentic passed 14/14 synthetic checks, Classic 11/14. Passed 191 Python tests, 10 web tests, Spring build and tests, isolated Docker integration and a mobile Chrome check on the deployed app. Chrome returned a cited @Qualifier answer after two searches. The isolated integration run preceded the table change. The final build included both new table tests.
+- Local reports are in `reports/adaptive-results.md`, `reports/adaptive.json`, `reports/adaptive-annotation.json` and `reports/quality.json`. The saved baseline is `reports/adaptive-v1.22.json`. Defaults and the live index are unchanged.
+
+## v1.24.0 · Markdown-aware retrieval
+
+- [x] Save the v1.23 baseline and inspect section maps, extraction and table handling.
+- [x] Preserve wrapped prose, table headers and related neighboring evidence.
+- [x] Prioritize exact technical terms and verify provenance, regressions and study outcomes.
+
+### v1.24 results
+
+- Saved v1.23 as `reports/adaptive-v1.23.json` and `reports/adaptive-v1.23.md`. The full v1.23 baseline predates the separate successful @Qualifier recheck.
+- Full Adaptive comparison on 635 indexed Markdown documents. Qwen 3 4B improved from 15/20 to 17/20, gaining @Qualifier and Redis Lua atomicity. Qwen 2.5 1.5B stayed at 14/20, gaining @Qualifier and missing the Spring singleton creation marker. A deployed recheck correctly explained one-time wiring at startup. The original automated score remains unchanged. Both models declined 4/4 unsupported questions with zero invalid final citations.
+- Java wait loops and Redis expiration jitter remain misses for both models. The 4B model also missed Kafka ordering. The smaller model missed type erasure, outbox and poison messages. Pattern scores on these known questions cannot establish factual correctness.
+- The full benchmark started before the final table deduplication and legacy overlap range fixes. In a separate audit, 2 of 120 initial hits had a range ending before the anchor chunk. After the fix all 120 matched the source across 24 questions, including 9 table changes and 5 neighboring section changes. No duplicate rows were observed in the final audit.
+- Passed 199 Python and 10 web tests, Spring build and tests, isolated Docker integration, 21 deployed hierarchy checks and mobile Chrome @Qualifier search. Synthetic checks passed 11/14 Classic and 14/14 each for Adaptive and Agentic. The integration and synthetic runs preceded the final range adjustment. The final build, hierarchy checks and Chrome verification included it.
+- Local reports are in `reports/adaptive-results.md`, `reports/adaptive.json` and `reports/quality.json`. No reindexing or change to defaults.
+
+## v1.25.0 · Semantic answer evaluation
+
+- [x] Preserve the v1.24 baseline and locate the answer, source and retrieval trace checks.
+- [x] Add independent local claim and meaning checks alongside the original grades.
+- [x] Compare both Adaptive models and diagnose Java wait loops, Redis jitter and Kafka ordering.
+- [x] Validate failure handling, grounding and local deployment.
+
+### v1.25 results
+
+- The new offline comparison uses the same Adaptive outputs for the original pattern grader and the local Qwen 3 8B reviewer. Qwen 3 4B passed 17/20 by pattern and 16/20 by meaning. Qwen 2.5 1.5B passed 14/20 and 15/20 respectively. Both declined 4/4 unsupported probes with no invalid final citation locations. The reviewer marked 49/49 and 48/48 claim units supported. Source support alone does not establish relevance or completeness.
+- The pilot accepted an incomplete explanation of jitter. Requiring two separate ideas per question fixed the controlled case. The revised reviewer passed all six synthetic checks. Reran the full 635-file comparison with the revised rubric. All 40 study answers received grades.
+- Java wait loops failed for both models. The initial five passages lacked the condition-recheck explanation. The reviewer flagged retrieval for 1.5B and source selection for 4B after its additional search. Verify library coverage before tuning generation.
+- Redis jitter was present in the initial results. The 4B model declined, while the smaller model explained spreading expiry times without naming the load spike. Kafka ordering evidence appeared in the second passage. The 4B reviewer pass deserves scrutiny because the fresh answer described partition ordering and missing keys but left same-key routing implicit.
+- Inspected fresh responses for all eight grading disagreements. The reviewer recognized Spring one-time wiring and Java type erasure paraphrases. Its Redis NX rejection looks too strict given a clear only-if-absent answer. Fresh outputs can vary. No scores were manually overridden.
+- Passed 208 Python tests, 10 web tests, Spring build and tests, and isolated Docker integration. The integration run preceded the two-part rubric revision. Final Docker build and local service health checks passed. The evaluator leaves chat defaults and the index unchanged.
+- Reproduce with `make check-semantic` and `make evaluate-semantic`. Local results are in `reports/semantic-results.md`, `reports/semantic.json` and `reports/semantic-check.json`. The v1.24 pattern baseline remains in `reports/adaptive-v1.24.json`.
+
+## v1.26.0 · Evidence-driven answer recovery
+
+- [x] Preserve v1.25 scores and inspect Adaptive routing and evidence verification.
+- [x] Add bounded English technical rewrites and independently checked excerpt recovery.
+- [x] Test isolation, abstention and routing, then compare pattern and semantic outcomes.
+
+### v1.26 results
+
+- Adaptive can spend one extra scoped search on English technical variants. The answer model selects Markdown excerpts that pass grounding checks. A separate review must confirm completeness and improvement over an existing draft. Follow-ups, protected identifiers, conflicts and explicit formatting keep their earlier path.
+- Preserved v1.25 at `reports/semantic-v1.25.json`. The first complete run recovered no answers. The Redis jitter example showed that the selector repeatedly picked numeric examples that failed grounding. Added preselection grounding, prioritized explanatory excerpts for why questions and separated review of refusals from draft comparisons.
+- Rechecked all six rewrite-eligible study questions per model on a fresh 635-file snapshot. The combined report retains the unaffected questions and probes from the initial run. No previously passing case regressed. The comparison uses known questions, concurrent local inference and a model reviewer, so gains need independent validation.
+- Qwen 3 4B improved from 17 to 18 of 20 by pattern and 16 to 17 by meaning. Three alternative searches produced one verified replacement, Redis expiration jitter. Qwen 2.5 1.5B stayed at 14 and 15 respectively, with one alternative search and no replacement. Both declined all four unsupported probes and returned zero invalid citation locations. Java wait loops remain unresolved. The semantic reviewer accepts the 4B Kafka ordering paraphrase, which still merits checking for explicit same-key routing.
+- Passed 220 Python tests, 10 web tests, Spring build and tests, isolated Docker integration and 21 hierarchy checks. Isolated integration preceded the final excerpt changes. The final deployed build, hierarchy checks and mobile Chrome verification included them. Mobile Search returned the verified 4B Redis answer after three searches. No model default or live index changes.
+- Local reports are in `reports/semantic-results.md`, `reports/semantic.json`, `reports/semantic-v1.26-initial.json` and `reports/semantic-recheck.json`. Run `make evaluate-semantic` for a full fresh comparison.
+
+## v1.27.0 · Knowledge gap detection
+
+- [x] Preserve the v1.26 baseline and identify pre-generation and diagnostics integration points.
+- [x] Check current scoped Markdown evidence, distinguish likely gaps and suggest specific material.
+- [x] Show explanations in Chat and Search and validate the Java wait-loop case, isolation and regressions.
+
+### v1.27 results
+
+- The new evidence check matches terms against the full-text index restricted to the same collection, embedding model and current file revisions. Unverified answers can show empty scope, missing terms, scattered evidence, retrieval misses or verification limitations. Related notes are suggestions, separate from citations.
+- Adaptive can stop before generation for empty scopes, absent identifiers, simple backtick-quoted symbols and incomplete Java guarded waits. A narrow lexical match can recover eligible passages beyond the shortlist. Generic terms only guide diagnosis because spelling and paraphrases vary. No reindex, model change or translation.
+- The initial Java wait-loop shortlist missed the relevant explanation in `topics/concurrency/exercises.md`. Both models cited a newly located passage. Qwen 3 8B accepted the 4B answer as a paraphrase. It found that the 1.5B excerpt explained predicate rechecking but left the reason for waking without a satisfied condition implicit. Both missed the original wording pattern.
+- On all 635 Markdown files, Qwen 3 4B rose from 17 to 18 of 20 semantic passes. Qwen 2.5 1.5B held at 15/20. Pattern scores stayed at 18/20 and 14/20. No previously passing case regressed. Both declined all four unsupported identifier probes before generation, with no invalid citation locations. Median probe times were about 1.2 seconds for each model. These four examples do not establish general refusal accuracy or typical latency.
+- Passed 229 Python tests, 10 web tests, Spring build and tests, isolated Docker integration including a saved gap diagnosis with no draft or memory, 21 hierarchy checks and a mobile Chrome check of the missing identifier and subsequent Java answer. Synthetic scores were 11/14 Classic and 14/14 each for Agentic and Adaptive.
+- Run `make evaluate-semantic` to reproduce. See `reports/semantic-results.md`, `reports/semantic.json`, `reports/semantic-v1.26.json` and `reports/quality.json`. The full comparison used standalone queries. Later changes to history-aware diagnostic display were covered by tests.
+
+## v1.28.0 · Answer quality refinement
+
+- [x] Preserve the v1.27 comparison and identify the remaining 4B semantic misses.
+- [x] Inspect source coverage and refine explanations with complementary cited evidence.
+- [x] Validate both graders, grounding, streaming and deployment.
+
+- Adaptive checks existing Markdown passages for a saved change and a later action, or a named only-if-absent condition. Each replacement requires quote matching, conflict screening, a support and completeness verdict from the selected model, and per-claim grounding. It adds at most one review call and no searches. Ambiguous wording, history and format-specific requests can bypass refinement.
+- Passed 236 local Python tests, 10 web tests and the Docker integration suite including Spring, streaming, scoped saves and backup restoration. All 21 hierarchy checks passed. Mobile Chrome showed two cited claims for the transactional outbox and one for SET NX with no lock-release example.
+- Synthetic questions passed 11/14 Classic and 14/14 each for Agentic and Adaptive. On 635 Markdown files, Qwen 3 4B improved from 18/20 to 20/20 by semantic review, passing both target questions. Pattern scoring stayed at 18/20. Qwen 2.5 1.5B rose from 14 to 15 pattern passes but remained at 15/20 semantic. The 8B reviewer still flagged the 1.5B outbox relay criterion despite the browser response mentioning a relay mechanism. Both models declined all four unsupported probes and had zero invalid citation locations.
+- See `reports/semantic-results.md` and the saved `reports/semantic-v1.27.json` baseline. This small study uses a model reviewer and does not establish general accuracy. Agentic and the 1.5B model remain the defaults.
+
+## v1.29.0 · Generalization benchmark
+
+- [x] Inspect the 24-case Adaptive evaluation and keep it available unchanged.
+- [x] Freeze a larger study set with separate holdout questions and source checks.
+- [x] Measure retrieval, completeness, factual agreement, citation support and latency. Diagnose likely failure stages.
+- [x] Run the local benchmark and verify regression reporting.
+
+- The first full Adaptive baseline used Qwen 2.5 1.5B, Qwen 3 8B review and 635 Markdown files. Development passed 31/82 and holdout passed 9/24. Two development prompts lacked source markers and two reviews were ungraded. Adaptive answered 92 and declined 14. One of eight multi-document cases passed.
+- The reviewer found 44 complete answers, 193/203 supported claims and six contradictions. All 145 citation locations were valid. Median answer latency was 5.15 seconds and p95 was 18.60 seconds. Marker recall was 95.3%, which can overstate relevant evidence when words occur incidentally.
+- Likely stages across 64 graded failures were retrieval 19, ranking 16, generation 16 and verification 13. No cases triggered the chunking heuristic. These are tentative labels. Review passages manually before changing retrieval or chunk size. The broader study establishes a new baseline and cannot be compared directly to v1.28 scores.
+- Verified 246 Python tests, 10 web tests, Spring tests, isolated Docker integration, local deployment and deterministic report rendering. Regression tests cover lost and gained grades, unavailable results and incompatible snapshots. Reproduce with `make evaluate-study STUDY_SPLIT=all`. See `reports/study-qwen2.5-1.5b-all.md`. No chat model, retrieval or index changes.
+
+## v1.30.0 · Evidence planning
+
+- [x] Review Adaptive routing, question splitting, citation checks and the v1.29 study baseline.
+- [x] Plan two related evidence needs and retrieve scoped Markdown passages independently.
+- [x] Check coverage before synthesis and ground each part separately. Expose progress in Chat and Search.
+- [x] Compare both answer models against the frozen study and verify deployment.
+
+- The planner searches for two related facts within the selected collection, checks both passages together and joins supported source sentences with individual citations. A pilot that generated paraphrases repeated comparisons and introduced unsupported details. The final implementation uses extractive answers. Failed plans fall back to Adaptive.
+- Both models ran on the same frozen bank, embedding and 635-document snapshot. Two of 108 prompts lacked source markers. Qwen 2.5 1.5B passed 38/106 (8/24 holdout, 1/8 multi-document) and Qwen 3 4B passed 53/106 (13/24 holdout, 3/8 multi-document). The reviewer marked 192/203 and 202/203 claims supported, respectively. All citation locations were valid. Two 1.5B and one 4B responses remained ungraded. Median answer times were 4.06 and 8.13 seconds. Local tests overlapped parts of generation, so these timings are approximate.
+- Only 3/13 accepted 1.5B plans and 5/8 accepted 4B plans passed independent review. Compared with v1.29, 1.5B gained one pass and lost three. No 4B baseline without planning exists for this bank. The planner is therefore opt-in for both models through **Adaptive + evidence plan (beta)**. Chat defaults and ordinary Adaptive behavior remain unchanged. Both benchmark runs exercised the planning path before it was put behind the mode selector.
+- Verified 261 Python tests, 10 web tests, Spring and Docker integration, scoped streamed fallback, a single saved result, 21 hierarchy cases and mobile Chrome with two verified excerpts. Run `make compare-study` to reproduce. Reports are in `reports/study-comparison.md`, `reports/study-qwen2.5-1.5b-all.md` and `reports/study-qwen3-4b-all.md`.
+
+## v1.31.0 · Semantic reranking
+
+- [x] Inspect available local cross-encoder weights, existing retrieval and study harness.
+- [x] Establish an ordinary Adaptive Qwen 3 4B baseline without evidence planning.
+- [x] Score expanded passages locally and downrank redundant results.
+- [x] Compare evidence coverage, answer quality and response time on matching snapshots.
+
+- Both ordinary Adaptive runs used the same 635-document snapshot, Qwen 3 4B, all-minilm and an independent Qwen 3 8B reviewer. Planning and network reranking were disabled. Two of 108 cases were skipped and one was ungraded in each run.
+- Standard ranking passed 53/106. Local MiniLM passed 56/106 with 13 gains and 10 losses on 105 paired grades. Complete answers rose from 54 to 59. Holdout passes fell from 13/24 to 10/24 and multi-document passes from 3/8 to 2/8. Supported claims fell from 205/206 to 198/202. All citation locations were valid.
+- Average first-hit marker coverage rose from 75.0% to 79.2%. First-five coverage fell from 94.3% to 93.4%. Across 105 matched candidate windows, duplicate handling moved two near duplicates out of the first five after scoring. Marker coverage is a proxy.
+- Median answer times were 8.02 and 9.11 seconds. P95 was 28.80 and 114.37 seconds. The reranked run slowed substantially late in generation. These are sequential end-to-end observations and do not isolate model inference cost.
+- Standard ranking remains active. Verified both live Search API configurations, 269 Python tests, 10 web tests, Spring and isolated Docker integration. Run `make compare-ranking` to reproduce. See `reports/study-ranking.md`, `reports/study-baseline.md` and `reports/study-cross.md`.

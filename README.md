@@ -1,6 +1,6 @@
 # Chat Knowledge
 
-## v1.13.0 · Docker Desktop quick start
+## v1.31.0 · Docker Desktop quick start
 
 Chat Knowledge is a single-user local RAG workspace. See the [release notes](RELEASE_NOTES.md)
 for upgrade, recovery and validation details. Keep services on loopback.
@@ -40,6 +40,250 @@ Nginx forwards /api traffic without response buffering. Spring and Python share
 /data/documents in the named knowledge volume. Both run as UID 10001. Compose uses
 a separate library from the native ~/.chat-knowledge directory. Existing native
 documents and chats are left untouched. Do not run two writers against the same SQLite files.
+
+### Optional local semantic reranking in v1.31
+
+Run `make up-semantic` to start the stack with a local MiniLM cross-encoder. Run `make` to return to the standard stack. Wait for import jobs to finish before switching. No reindex is needed. The optional Docker image adds ONNX Runtime and a tokenizer. On first use the setup script downloads checksum-pinned MS MARCO MiniLM L-6 v2 weights and tokenizer into `.models/miniLM`. The app reads the model locally. If you have configured an external `RERANK_URL`, that endpoint takes precedence. Clear it before using local scoring.
+
+The optional ranker scores eligible Markdown passages in the first 12 results after expansion. It preserves an exact definition at rank one and moves near duplicates behind distinct results. Numbers, negation and inline code help distinguish similar passages. Outlines, multiline searches and mixed letter-number identifiers bypass this pass. Search diagnostics show raw reranker scores on scored passages. The scores are relative to the query and do not express confidence. The query and passage share a 512-token input, so a late detail can be truncated. If local inference fails, the app keeps the input ordering of the wider candidate window and logs a warning.
+
+**Reproduce the comparison**
+
+Install `qwen3:4b`, `qwen3:8b` and the active embedding model in local Ollama. Run `make compare-ranking` with the library unchanged. It runs ordinary Adaptive twice with evidence planning and external reranking disabled. Both runs use the same study bank, and the command rejects mismatched snapshots and eligibility. No generated answers or private excerpts go into the reports.
+
+- `reports/study-ranking.md` compares the full pipeline with and without local semantic ranking. A second table replays the first scored candidate window from each applicable question to separate the effect of MiniLM from duplicate handling.
+- `reports/study-baseline.md` and `reports/study-cross.md` show per-case grades, likely failure stages and the separate holdout results. Missing models and scoring failures stop the comparison.
+- Marker coverage measures two literal terms per question. It can overstate or understate relevance. Use independent answer grades and citation support when deciding whether to enable the ranker.
+
+### Evidence planning in v1.30
+
+Select **Adaptive + evidence plan (beta)** in Search or a new Chat. Ordinary Adaptive keeps its previous behavior. Ask “How do ArrayList and LinkedList differ in indexed access?” Open **Retrieval confidence** to inspect each search and **Answer checks** to see which checks ran. An accepted plan shows two statements in **Evidence by claim**. Both may use the same source if it supports both facts.
+
+For eligible standalone comparisons and conditional questions, Adaptive keeps the comparison dimension with both subjects or asks the local model for two search phrases based on the question. It looks up each fact separately within the selected collection. The model selects one supporting Markdown passage per fact before drafting. It then checks the selected source sentences together for relevance and completeness before joining them verbatim. Conflict and grounding checks can reject the proposed answer. If planning fails, the usual Adaptive path continues without using the discarded passages in the draft.
+
+The extra pass can add two searches and up to three model calls. It has a 55-second planning budget within the existing Adaptive request deadline. Follow-ups, detailed or explicitly formatted responses and alphanumeric identifiers skip this pass. Simple pairs and explicit multi-part questions retain the existing Agentic route. English phrasing, overlapping subject names and omitted context can limit coverage. Reviews use the selected answer model and can still miss errors. No model installation or reindex is needed for chat.
+
+The first full study found that many accepted excerpts still missed part of the question. The smaller model passed 38/106 cases with planning, down from 40/106 in v1.29. The 4B model passed 53/106 with planning. The v1.31 ranking report includes the corresponding ordinary Adaptive baseline.
+
+The v1.30 study commands exercise the opt-in planner. Run `make compare-study` with both answer models and the v1.29 reviewer installed. This runs both full studies sequentially, including holdout cases. Keep the library unchanged through both runs. The paired report at `reports/study-comparison.md` checks the snapshot and eligibility before comparing models. Each underlying study also compares against the last compatible baseline when available.
+
+### Generalization benchmark in v1.29
+
+Use this offline check to measure Adaptive on your current Markdown library. Start the updated stack with `make` and install the separate local reviewer with `ollama pull qwen3:8b`. The default answer model is `qwen2.5:1.5b`. Allow time for answer generation followed by a separate review pass. Normal chat settings and the live index are unchanged.
+
+```sh
+make evaluate-study
+make evaluate-study STUDY_SPLIT=all
+make evaluate-study STUDY_SPLIT=holdout STUDY_MODEL=qwen3:4b
+```
+
+- **Development** contains 84 questions. Use this default while iterating. The report lists missed requirements for these cases.
+- **Holdout** reserves 24 different questions for release checks. Avoid tuning on those results. The bank is visible in `rag/study_cases.py`, so it is a fixed test set, not a secret or permanently unseen sample. Rotate it after using it for diagnosis.
+- **All** evaluates both sets separately on one snapshot. Each set covers definitions, explanations, comparisons, troubleshooting, code and API usage, and questions requiring multiple documents. Code is assessed as text and never executed. The original `make evaluate-semantic` still covers the four unsupported probes.
+
+Open `reports/study-qwen2.5-1.5b-all.md` for the full run or `reports/study-qwen2.5-1.5b-development.md` for routine checks. Each model and split has its own baseline. Successful runs save JSON and Markdown with version and timestamp under `reports/study-history/`. The previous run is compared only when the bank, schema, document snapshot, split, embedding, answer model and reviewer match. The report flags lost passes, gains and newly unavailable grades. Local model tags and runtime settings can change between runs. Generated answers, private passages and document paths stay out of the reports.
+
+**Reading the scores**
+
+- Candidate and eligible recall use two literal markers per question across all search attempts. Each marker contributes half. Multi-document matches must span two different files for full credit. This is an evidence proxy, not recall against human-labeled passages. A question is skipped if both markers cannot be found in one document, or across distinct documents for multi-document questions.
+- The reviewer evaluates two required ideas and checks each claim against the cited passages. Completeness and factual support are separate. A true statement can be unsupported by its citation. The location check also verifies excerpts against the indexed file and chunk range. A multi-document pass needs citations from two distinct files.
+- The report groups misses by likely stage. Evidence across separate chunks suggests a possible chunking issue. Missing candidates suggest retrieval. Lost candidates or incomplete citation selection suggest ranking. Missing facts despite sufficient citations suggest generation. Unsupported claims, invalid citations and rejected answers with sufficient evidence can indicate verification issues. Inspect these hypotheses before changing production behavior.
+- Median and p95 times cover answer generation and retries, excluding offline review. Skipped cases stay visible outside the denominator. Timeouts and ungraded responses count against pass rate. The model reviewer can misjudge paraphrases and cannot independently establish real-world truth.
+
+### Clearer explanations in v1.28
+
+Select **Adaptive** in Chat or Search and ask a standalone question. For example, ask “How does the transactional outbox address Kafka dual writes?” Open **Evidence by claim** to see which passage explains the database write and which explains the relay. The same passage can support both steps.
+
+Adaptive looks for a recorded change and a related follow-up action in Markdown prose already retrieved. For a named rule that allows a write only when an item is absent, it can also explain what happens when the item already exists. It leaves out unrelated examples.
+
+A candidate adds one review by the selected model, capped at 18 seconds within the request budget. Quote, conflict and grounding checks still apply. If verification fails, Adaptive continues its existing answer path. The rules cover limited English wording and can miss other valid explanations. Follow-ups and explicit formatting requests skip this pass. No new model or reindexing is required.
+
+### Knowledge gaps in v1.27
+
+Choose **Adaptive** and ask a standalone question in Chat or Search. On an unverified response, the **Evidence check** panel explains what the selected index contains and suggests what to inspect next. Related document links show possible leads, separate from verified citations. The results reflect the collection and index at the time of the question.
+
+- **No current index.** Check the collection, then process and index the intended Markdown folder.
+- **Missing or scattered terms.** Check alternative names, or add a section that connects the concepts. A missing word can still be present under another name.
+- **Retrieval gap.** A current Markdown chunk matches the terms but the selected passages did not establish the answer. Open the suggested document and inspect the indicated chunk.
+- **Verification gap.** The system found related passages but could not verify the answer. Check explicit conditions, examples and conflicting facts before adding material.
+
+The check searches the existing full-text index for up to six concepts using current revisions and collection filters. Adaptive can stop before generation for an empty scope, absent exact identifiers, simple backtick-quoted symbols or incomplete Java guarded-wait evidence. For these narrow checks it can also use eligible Markdown passages beyond the original shortlist. Ordinary prose can use synonyms, so weaker lexical signals alone do not block normal generation. Try “Why should a Java thread call wait inside a loop?” and inspect **Answer checks**.
+
+API clients requesting diagnostics receive `diagnostics.gap` on eligible refusals. Classic and Agentic expose diagnostic guidance while preserving their existing answer routes. Multi-part, comparison and context-dependent questions may use the existing fallback message. No reindex or extra model is required.
+
+### Evidence recovery in v1.26
+
+Select **Adaptive** in Chat or Search. Try “Why add random jitter to Redis cache expiration times?” Open **Retrieval confidence** to inspect each search and **Answer checks** to see whether alternative evidence was accepted.
+
+When an initial lookup fails or a standalone explanation omits a recognized technical concept, Adaptive can run one extra search within the same collection. For instance, it can search for “TTL” when the question says “expiration”. The vocabulary in `rag/recovery.py` is a small English list. An existing answer must involve at least two recognized concept groups to be reconsidered. Earlier chat turns, comparisons, multi-part questions, explicit formats and queries containing numbers or annotations skip this step.
+
+The answer model selects up to three excerpts from eligible Markdown passages. Their text must match the sources and cover the requested concept groups. Checks for unsupported quantities, conflicting facts and a separate completeness review run before acceptance. A replacement must also improve the draft. If a check fails, Adaptive keeps its previous path. Only the final answer is saved. The extra search and up to two model calls can increase latency. Synonyms and reviewer judgments can still miss context.
+
+Run `make evaluate-semantic` for paired grades. When `reports/semantic-v1.27.json` exists, the report lists gains and losses on shared study questions. It also counts alternative searches and accepted replacements. The live feature needs no extra model or index rebuild.
+
+### Semantic evaluation in v1.25
+
+Run `make check-semantic` for six fixed checks of your local Qwen 3 8B reviewer. It exits with a failure if a decision disagrees with its expected result. Run `make evaluate-semantic` to compare Adaptive answers on indexed Markdown. The comparison needs the running stack, the configured embedding model and three installed Ollama models (`qwen2.5:1.5b`, `qwen3:4b`, `qwen3:8b`). Allow several minutes for generation and review. Ordinary chat uses your existing settings.
+
+Each answer receives the original pattern grade and a separate meaning-based grade. The reviewer sees claims and their allowed citations before a separate request checks two required ideas for each study question. A pass requires valid citation locations, support for every checked claim and a complete explanation. Unsupported deployment probes retain the strict abstention check. Invalid judge responses, timeouts after retry and inputs over the review limits appear as ungraded. Review time is excluded from answer timings.
+
+Read [the comparison](reports/semantic-results.md) or [the JSON details](reports/semantic.json) after the run. Claim and citation numbers start at one. The JSON pairs each question’s two criteria with a pair of true or false judgments when the answer was graded. Markdown blocks can contain several assertions in a single check. Where no claim mapping exists, all final citations are considered together. The evaluator holds answers and passages in memory, sends them to your configured Ollama instance, and saves counts, questions, verdicts and citation positions. It uses a temporary snapshot and leaves chats and the live index unchanged.
+
+Failure labels are estimates. A retrieval gap can mean that a useful passage was missed by the ten-excerpt sample. The reviewer can misinterpret paraphrases and shares a model family with one answer generator. Reviewers do not influence live responses. Use `make evaluate-adaptive` for the original comparison without the 8B model.
+
+### Markdown retrieval in v1.24
+
+Choose **Adaptive** in Chat or Search. For standalone explanations, try “How does Spring resolve ambiguous injection with @Qualifier?” or “Why must Java objects that compare equal return the same hashCode?” Inspect the cited section and chunk range to check the source.
+
+- **Technical terms.** Explicit annotations, inline code, method calls, acronyms and mixed-case names can move an exact, case-sensitive match ahead of other eligible Markdown passages in a shortlist of up to 12.
+- **Tables.** When a matched chunk overlaps a table, Adaptive can recover the header, separator and best matching row from the indexed source. The block must fit 1,100 characters. This also works for tables without a heading.
+- **Related sections.** A short passage can include one adjacent sibling under the same heading when they share a query term and the neighbor covers at least two query terms. The combined passage stays within 1,100 characters. The citation spans both chunks when needed.
+- **Wrapped prose.** Source extraction joins soft line breaks and can keep a short follow-on explanation with its preceding paragraph. It skips fenced code and avoids joining different list items. Verification still checks the original source with whitespace normalized.
+
+No reindexing is required. Existing collection and revision checks run before context selection. These heuristics can miss synonyms, complex tables and distant sections. Follow-ups with history, direct definitions and outline requests keep their existing initial search.
+
+### Answer completeness in v1.23
+
+Choose **Adaptive** and ask a standalone question such as “How does Spring resolve ambiguous injection with @Qualifier?” Expand **Retrieval confidence** and **Answer checks** to see whether a focused search ran and whether it supplied the answer.
+
+For eligible English Markdown questions starting with *why*, *how does/do/can*, *what does* or *where should*, the local model proposes search terms for the mechanism and result. Adaptive compares those terms with the Classic draft. If a detail appears absent it can make one additional search in the same collection. A single explicit annotation like `@Qualifier` triggers an exact annotation lookup in Markdown table rows instead. A model can select excerpts by number. Only verified source text can replace the draft. The normal Classic or Agentic path continues if the check finds no suitable excerpt.
+
+The extra check can increase latency. It skips turns with chat history, explicit formatting requests, alphanumeric identifiers, and structured outlines. Word overlap can miss paraphrases or favor related details that do not fully answer the question. Check the linked passage. No model or index change is required.
+
+When `reports/adaptive-v1.23.json` exists, `make evaluate-adaptive` also compares outcomes for shared study questions and lists recoveries, remaining misses and regressions.
+
+### Adaptive answers in v1.22
+
+Select **Adaptive** in Chat or Search. Both views share the setting and remember it in this browser. New browsers still start in Agentic. Adaptive uses your selected local model and existing index.
+
+- **Classic first.** For a single question, Adaptive checks a Classic answer before showing it. Clarification requests and searches with no candidate evidence stop here.
+- **Direct Agentic.** Recognized comparisons and multi-part questions go straight to the agent.
+- **Escalation.** When candidates exist, a rejected draft, conflicting evidence or partial verification can trigger another search with the agent. Adaptive also checks coverage and unusually short explanations for ordinary prose. It skips these last two heuristics for structured sources and explicit formatting requests.
+
+Expand retrieval details to see the route, reason and total searches. Streaming sends `routing` events while Classic drafts stay private. Only the final turn is saved. Adaptive uses automatic search budgets. It allows 175 seconds for routing and agent work, checking remaining time between steps. Calls already in progress can run longer. An unsuccessful retry can still end in insufficient evidence.
+
+Run `make evaluate-adaptive` with Ollama, `qwen2.5:1.5b` and `qwen3:4b` installed and the stack running. Both models answer the same applicable study questions and negative probes on one temporary snapshot of indexed Markdown. Allow several minutes. See [results](reports/adaptive-results.md) and [stage details](reports/adaptive.json) after the run. These local files include question and source metadata. The comparison leaves your selected model, index and chats unchanged.
+
+### Answer evidence and model comparison in v1.21
+
+In Chat or Search → Ask, open **Retrieval confidence** and **Answer checks** to see the number of passages supplied and the outcome of generation and review. Some direct answers skip generation. A verification failure can mean the model supplied an unusable quote. A grounding failure means a draft failed the factual evidence checks. The trace omits prompt and draft contents.
+
+For eligible Markdown questions, Classic selects contiguous excerpts of up to 1,100 characters around query terms so supporting explanations stay together. Agentic keeps its original first pass. If a single question remains unresolved, it can revisit the longer passages in the same scoped evidence pool to select source sentences. It requires an independent completeness and support review before returning them. This extra check stays within the existing time budget and is disabled for single-search requests. Structured results, explicit formatting requests, direct definition queries and mixed letter-number identifiers keep their previous excerpt handling.
+
+If the first Classic response is unusable, the existing retry can select up to three complete lines from Markdown for explanations, comparisons, procedures and choices. The app resolves the selection against source text and applies verification and grounding. Explicit model refusals are final. A matching quotation alone cannot establish that an answer is complete.
+
+Run `make evaluate-generation` with all three local models installed. The command uses one temporary Markdown snapshot and freezes five or fewer eligible passages per question before switching models. Each model gets one Classic generation attempt per question, followed by quote and factual checks. The output goes to `reports/generation-results.md` and `reports/generation.json`. The timings exclude search and include model loading when needed. Only an explicit model refusal earns credit on a fictional deployment probe. The command does not change the app's default model.
+
+Run `make evaluate-markdown` to evaluate the full Classic and Agentic pipelines, including their retries. Each entry's `steps` records the stage, passage count and number of expected patterns present when applicable. Patterns are checked after retrieval and never included in prompts. Inspect the stage summary in `reports/markdown-results.md` to distinguish missing context from generation and verification failures.
+
+### Evaluating a real Markdown library in v1.20
+
+Run `make evaluate-markdown` with the app and Ollama running. Allow several minutes for both modes. The command opens the active SQLite index in read-only mode, backs it up into a temporary directory and includes only current `.md` documents in search. It requires enough temporary space for the database and the Markdown chunks. It does not reprocess files, rebuild embeddings or save conversations.
+
+The suite asks five study questions each about Java, Spring, Kafka and Redis, plus one question per topic about a fictional deployment. A study question is skipped if no single document contains all expected markers. A fictional deployment question is skipped if its identifier appears in the notes.
+
+Open `reports/markdown-results.md` for the topic breakdown and individual checks. See `reports/markdown.json` for details. The report includes the model names, document count, questions, expected patterns, timings and diagnostic results. It omits generated answers, document names and source passages.
+
+- **Retrieval** records the first of ten search results that contains all expected patterns. A null rank means no single result matched all patterns. This standalone search is separate from the searches planned by Agentic.
+- **Answers** use a limit of five. A study case passes if all patterns occur in the answer and across the cited passages, and all citations can be traced to the saved chunk ranges. The `missing` and `uncited` lists are zero-based positions in `markers`. Invalid citation positions start at one.
+- **Abstention** requires insufficient evidence with no answer text or sources on a fictional deployment. A refusal on an available study question counts as a false abstention.
+
+These measures screen for likely failures. A matching phrase can appear in a wrong answer, and a valid paraphrase may miss a pattern. A source location check cannot establish that every claim follows from the cited text. Keep the synthetic `make evaluate-quality` suite for controlled fact checks.
+
+### Factual answer checks in v1.19
+
+Classic and Agentic now check short factual answers against the passages cited for each claim. A recognized quantity such as “20 minutes” needs a matching value and unit in a source statement. “20 seconds” cannot support it. When the question identifies a single service, the statement must also name that service. A port needs explicit port evidence. Ownership questions require ownership wording and a matching answer term.
+
+The checker prioritizes sources that support the quantity, drops redundant citations and updates claim links. Agentic applies this check even after a positive model review. Failed checks can produce **Insufficient evidence**. No reindexing or extra model is required.
+
+The checks use English word patterns and common units. They can miss implicit references and may reject correct answers when the name appears only in a heading or another sentence. They do not infer unit conversions. Multiple entities can be ambiguous. Fenced code and Markdown table rows retain their existing verification. Treat streamed drafts as provisional until the final answer arrives.
+
+Run `make evaluate-quality` to check the same synthetic questions as v1.18. See [PROGRESS.md](PROGRESS.md) for the comparison.
+
+### Answer quality in v1.18
+
+With the app and Ollama running, use `make evaluate-quality`. It runs Classic, Agentic and Adaptive against the same nine synthetic technical documents in a temporary index. Each mode answers eight single-fact questions, two questions requiring two sources, and four questions with missing evidence. The run uses the configured server models and leaves your saved library and chat history alone.
+
+Open `reports/quality.json` and inspect cases where `passed` is false. The report includes fixture text, generated answers, cited document IDs, missing facts, invalid citation positions and review flags. The questions are separate from the 36 retrieval tuning questions.
+
+| Measure | Interpretation |
+| --- | --- |
+| Completeness | Fraction of the 12 requested facts matched in answers. |
+| Citation precision | Fraction of returned citations matching the fact, service, document ID, filename, chunk number and source text. A null value means no citations were returned. |
+| Supported coverage | Fraction of the 12 requested facts both answered and cited. |
+| Correct abstentions | Missing-evidence questions that returned insufficient evidence with no text or sources. |
+| False abstentions | Answerable questions that returned insufficient evidence. |
+| Flagged answers | Cases with unexpected values, service mismatches, possible negation or an answer where evidence was absent. |
+
+When the engine supplies claim links, the grader checks their one-based positions against the fact in each claim. Otherwise it evaluates citations across the answer. Extra cited facts about the same service are recorded separately and add no completeness credit. Full credit for a case requires all requested facts with support, no invalid citations and no flags, or a correct abstention.
+
+This is a deterministic check of known facts. Paraphrases may be missed and novel unsupported prose can escape detection. Review the actual answers before drawing conclusions. The command saves a report even when cases need review. For a nonzero exit on any failed case, run `docker compose exec -T rag python evaluate_quality.py --strict`.
+
+### Passage reranking in v1.17
+
+Search uses the new order automatically with the default settings. Existing chunks work immediately. In **Search**, open **Why this ranked #1** to check the original position and passage score when the second pass ran.
+
+After expanding and deduplicating results, the app compares eligible passages within the first five. It rewards query terms in the text and final heading, adjacent query words, and explicit acronym expansions from the passage or the app’s technical aliases. Answered study prompts get more weight than lists of questions. Earlier results retain an advantage. Only the winning passage moves forward. The remaining evidence keeps its relative order. The passage score is a relative ordering signal. Cosine similarity and the evidence threshold stay unchanged. Requests for fewer than five results can inspect five candidates before trimming.
+
+This step skips single-term definition questions, direct extractions at rank one, returned section outlines, mixed letter-number identifiers, multiline history, manual retrieval stages and configured external rerankers. It adds no model calls. A match outside the first five cannot move into them.
+
+Run `make evaluate-reranking` to compare the previous and current automatic order on the indexed library. The report in `reports/reranking.json` includes ranks and timings for 36 study questions. This comparison disables external rerankers. To restore the v1.16 automatic order in the app, set `PASSAGE_RERANK=0` in `.env` and run `make`.
+
+### Rebuilding a folder in v1.16
+
+1. Open **Documents** and filter by folder path or collection. Check the displayed count.
+2. Choose **Rebuild visible (N)** for all matches, or check individual files and choose **Rebuild selected (N)**.
+3. Confirm and follow the progress bar. Failed files stay selected for retry. Open **View chunks** to inspect the parent range and any **Index context**.
+
+Ordinary processing reuses existing chunks. Rebuild reads the originals again and updates the active embedding index. Existing files keep their current chunks until you choose to rebuild or reprocess them. Start with a small folder and check your common questions before rebuilding the whole library.
+
+The splitter uses changes in nearby vocabulary and document structure to find topic boundaries. It requires no additional model. Short captions can stay with tables and fenced examples, including Mermaid. The index can include a source heading, introductory text or table header to help find a fragment. Search can return the surrounding passage (up to 3,000 characters in a section) and skips duplicate passages. Citations use source text.
+
+Send a JSON array of up to 5,000 document IDs to `POST /api/jobs/rebuild`. Poll `GET /api/jobs` for per-file status. Interrupted jobs resume on restart. A rebuild stages the new chunks before indexing and replaces the saved chunk file after indexing succeeds. A changed revision invalidates old memory references and requires reindexing any other embedding model. SQLite and the filesystem commit separately. If a crash between writes leaves a document unavailable, retry its rebuild.
+
+Run `make evaluate-chunking` with Ollama running to compare saved and freshly parsed chunks on a sample in temporary indexes. Results go to `reports/chunking.json`. For the full indexed library, run `docker compose exec -T rag python evaluate_chunking.py --full`. Both runs can take time because they embed documents locally. The 36 checks measure the rank of passages matching expected phrases. They do not evaluate generated answers. A sample can omit relevant documents.
+
+### Local model selection in v1.15
+
+Use **Answer model** in the sidebar to choose the generator for Chat and
+Search → Ask. The selection is saved in this browser. Choose **Default** to
+follow the server's `CHAT_MODEL`. Click the service indicator or refresh the
+page after installing a model. Expand **Retrieval confidence** on a reply to
+see its configured model. A direct source excerpt can bypass generation.
+
+The optional local comparison models can be installed with these commands.
+
+```sh
+ollama pull qwen3:4b
+ollama pull qwen3:8b
+ollama pull qwen3-embedding:0.6b
+```
+
+The picker lists installed presets from `qwen2.5:1.5b`, `qwen3:4b` and
+`qwen3:8b`. API clients may send one of those names in `chatModel` to
+`/api/ask` or either chat message endpoint. Omission uses the server default.
+Both Classic and Agentic use the request's model for all generation calls.
+Qwen3 uses `think=false` to keep structured output within the answer budget.
+Switching the generator leaves the embedding index and saved chats intact.
+
+Embedding selection remains server-wide. Set `EMBED_MODEL` in `.env`, run
+`make`, then use **Process & index** for the new model. Each encoder uses
+a separate database. The default remains `all-minilm`.
+
+Run `make evaluate-models` with all five models installed to write
+`reports/models.json`. The embedding benchmark reads current indexed
+revisions, excludes documents over 80 chunks and picks one lexical match per
+study query plus the first 24 eligible IDs as background. It rebuilds both
+indexes in temporary directories and checks that their sample fingerprints
+match. Some questions can lack a matching passage in this sample.
+
+The generation benchmark uses seven study questions on the full active
+library and four library-loan fixtures, including two abstentions. Warm-up
+is separate. Each result includes elapsed time, expected marker checks and
+Ollama's reported disk and loaded model sizes. These are single-run system
+measurements, not peak memory or a guarantee of answer quality. Some questions
+resolve by extraction without invoking the generator. No answer bodies or
+document texts are written to the report.
 
 ### Advanced retrieval in v1.10
 
@@ -210,7 +454,7 @@ parent. Tables may omit outer pipes. A single long item with its header can use
 up to 12,000 characters. Larger units, linked lists, HTML tables, multiline cells
 and unusual Markdown can require ordinary retrieval or a more specific question.
 
-Run `make evaluate-hierarchy` with the matching study library to check both modes
+Run `make evaluate-hierarchy` with the matching study library to check all three modes
 through the API. It checks phrases, citation ranges and extracted lines in order
 without saving chats. It cannot establish that the original source is correct or
 that retrieval found every relevant passage.
@@ -250,6 +494,37 @@ can request another search. The service checks passage references and numbers
 before returning a synthesized answer. A model can still approve a mistake,
 especially with ambiguous terminology. Review the cited passages.
 
+### Answer quality and timing in v1.14
+
+Agentic verification groups up to four generated claims in a single local
+model request. Each claim needs its own decision and valid passage positions.
+Missing or malformed decisions cannot support a statement. If a batch rejects
+every claim and no exact match survives, the highest-overlap claim can receive
+one independent review when at least 70% of its terms appear in the passages.
+Overlap alone cannot approve a claim. If a verified
+partial draft has a distinct follow-up query and spare search capacity, the
+agent can search once more. The supported subset remains available if that
+search adds nothing or the replacement fails review.
+
+When two eligible documents disagree about an otherwise identical statement
+in the answer, the app can show both excerpts and links. This check recognizes
+one changed numeric value or explicit negation with common auxiliary verbs.
+It is limited to short prose from the selected scope and shows at most three
+pairs. It cannot resolve which source is authoritative or detect every
+paraphrase, condition, version difference or contradiction. The app marks a
+disputed response as partial and excludes it from future conversation memory.
+
+Expand **Retrieval confidence** for elapsed server time in milliseconds.
+Agentic replies also show accumulated time per stage and the number of
+dedicated claim review calls. The figures exclude browser rendering, Spring
+persistence and network travel to the client. Total time includes local
+orchestration. Stage times are rounded independently.
+
+Run `make evaluate-latency` with the local study index to time nine questions.
+The benchmark invokes the agent directly and checks answer markers and citation
+positions. Run with the same corpus, models and machine load for comparisons.
+One pass cannot establish a speedup or prove factual correctness.
+
 ### Claim evidence in v1.13
 
 In Agentic chat or Search → Ask, expand **Evidence by claim**. Each entry
@@ -261,7 +536,7 @@ Direct excerpts use the existing source checks. Generated prose is split at
 sentence and line boundaries. Bullets, tables, inline-code lines and fenced
 blocks are checked as units to preserve their formatting. Exact matches use
 the cited text. The local model reviews paraphrases against cited evidence,
-with up to eight additional review calls per draft. A single generated unit
+with up to eight generated units in at most two initial calls and one optional recheck per draft. A single generated unit
 uses the existing answer review. Citation indices and numeric values must
 match the selected evidence. If no claim survives, the agent can retry
 within its search budget or return insufficient evidence. Comparisons still
@@ -306,7 +581,7 @@ take longer because it can make multiple calls to Ollama. It uses your existing
 models and indexes. No external browsing or command execution is available to
 the agent. Existing optional reranker settings still apply.
 
-API clients can send `"mode":"agentic"` or `"mode":"classic"` to
+API clients can send `"mode":"adaptive"`, `"mode":"agentic"` or `"mode":"classic"` to
 `POST /api/ask` or either chat message endpoint. Omitted mode uses Classic
 for compatibility. Optionally include `"searchBudget":4` in an agentic request
 to override Auto within the server cap. Agentic results add `mode` and `searches`.
@@ -591,9 +866,7 @@ and SQLite extension loading. No extra Python packages are needed.
   normalization share one result. The highest-ranked copy supplies the citation.
 - The service scans current vectors and ranks an in-memory candidate list using
   the persistent keyword index. This favors small local collections.
-- TXT and PDF chunks prefer paragraph, line, sentence and word endings near the end of a window. To apply this to existing files,
-  choose **Reprocess** in Documents, then **Index chunks** if the revision changed.
-  Reprocessing replaces saved chunks. Stale vectors are excluded until reindexed.
+- TXT and PDF chunks use topic changes and nearby paragraph, line, sentence and word endings. Use **Rebuild visible** to apply the splitter to an entire filtered folder.
 
 ### Optional multilingual retrieval
 
@@ -608,7 +881,7 @@ EMBED_MODEL=qwen3-embedding:0.6b rag/.venv/bin/python rag/server.py
 Index each processed file once for this model. Its 1,024-dimensional vectors use
 a separate vectors-qwen3.sqlite3 database. Restart Python without EMBED_MODEL to
 return to MiniLM. Changing models does not change document chunks or history.
-The generator stays on Qwen 2.5. Follow-up detection still uses English cues.
+The answer model is selected independently.
 
 ### Reproduce the retrieval comparison
 
@@ -801,12 +1074,12 @@ of overlap within each page. Markdown uses non-overlapping sections and retains
 short blocks up to 1,600 characters. A heuristic budget of 320 estimated tokens
 can shorten these windows. The estimate counts four ASCII word characters or
 one non-ASCII character or punctuation mark per token, rounded up per word.
-Fenced blocks may stay together up to 2,400 characters and 640 estimated tokens.
+Fenced blocks and Markdown tables may stay together up to 2,400 characters and 640 estimated tokens.
 Larger blocks are split. These estimates vary from actual model token counts. PDF page numbers start at 1. Blank pages are skipped.
 OCR is not yet available.
 
 - POST `/api/documents/{id}/chunks` generates or replaces `chunks.json` alongside the original after successful parsing.
-- GET `/api/documents/{id}/chunks` returns the saved array of `index` (zero-based), `page` (null for text) and `text`. New Markdown chunks also include `section`. Missing results return 404.
+- GET `/api/documents/{id}/chunks` returns the saved array of `index` (zero-based), `page` (null for text) and `text`. Markdown chunks can also include `section`, inclusive zero-based `parentStart` and `parentEnd`, and optional index-only `context`. Missing results return 404.
 - The document list includes a `processed` flag. A failed retry preserves previous results.
 - Unreadable, encrypted or empty documents and outputs exceeding 15,000 chunks return 422. Python connection failures or a 30-second timeout return 503.
 
@@ -883,7 +1156,7 @@ Stop each process with Ctrl+C.
 
 Spring accepts a different Python base URL via `RAG_URL`. When Python is unavailable, Spring returns 503 with `{"api":"up","python":"down"}`. When Spring is unreachable, the UI shows Python as **Unknown**.
 
-## Verify native v1.13
+## Verify native v1.31
 
 With both models installed, Ollama running and all three project services stopped and ports 18087, 8011 and 5173 free, run from the repository root.
 

@@ -1,3 +1,4 @@
+import KnowledgeGap from './KnowledgeGap.jsx'
 import Retrieval from './Retrieval.jsx'
 import { displayPath, citationLocation } from './folder.js'
 import { streamReply } from './stream.js'
@@ -29,7 +30,7 @@ function Turn({ turn }) {
     <div className="question"><Passage>{turn.query}</Passage>{turn.collection != null && <small>{turn.collection || 'Unfiled'}</small>}</div>
     <div className="reply">
       {turn.result.status === 'clarification_needed' && <small>Clarification needed</small>}
-      {answer ? <Answer>{answer}</Answer> : 'I couldn’t verify an answer from the selected documents. Check the search scope or try Search to inspect matching passages.'}
+      {answer ? <Answer>{answer}</Answer> : turn.result.diagnostics?.gap ? <KnowledgeGap gap={turn.result.diagnostics.gap} /> : 'I couldn’t verify an answer from the selected documents. Check the search scope or try Search to inspect matching passages.'}
       {sources.map((item, i) => <button key={i} className="cite"
         aria-label={'Source ' + (i + 1) + ', ' + displayPath(item)} aria-expanded={i === selected}
         onClick={() => select(i === selected ? null : i)}>[{i + 1}]</button>)}
@@ -47,7 +48,18 @@ function Turn({ turn }) {
 
 export default function Chat() {
   const [names, setNames] = useState([])
-  const [mode, setMode] = useState(() => localStorage.getItem('ragMode') === 'classic' ? 'classic' : 'agentic')
+  const [choices, setChoices] = useState([])
+  const [defaultModel, setDefaultModel] = useState('')
+  const [selectedModel, setSelectedModel] = useState(() => localStorage.getItem('chatModel') || '')
+  const chatModel = selectedModel !== defaultModel && choices.includes(selectedModel) ? selectedModel : undefined
+  const [mode, setMode] = useState(() => {
+    const saved = localStorage.getItem('ragMode')
+    return ['classic', 'adaptive', 'planned'].includes(saved) ? saved : 'agentic'
+  })
+  function chooseMode(value) {
+    setMode(value)
+    localStorage.setItem('ragMode', value)
+  }
   const [budget, setBudget] = useState('')
   const [scope, setScope] = useState(null)
   const [list, setList] = useState([])
@@ -99,6 +111,8 @@ export default function Chat() {
       if (data.python !== 'up') return setHealth('Python offline')
       const report = await fetch('/api/diagnostics', { signal: AbortSignal.timeout(6000) })
       const models = await report.json()
+      setChoices(models.chatChoices || [])
+      setDefaultModel(models.chatModel || '')
       setHealth(models.ready ? 'Services online' : models.ollama === 'up' ? 'Model missing' : 'Ollama unavailable')
     } catch {
       setHealth('API offline')
@@ -180,10 +194,18 @@ export default function Chat() {
       stopping.current = false
       try {
         const next = await streamReply(active.summary.id,
-          { query, mode, collection: scope, expectedTurns: active.turns.length,
+          { query, mode, chatModel, collection: scope, expectedTurns: active.turns.length,
             searchBudget: mode === 'agentic' && budget ? Number(budget) : undefined }, event => {
             setGenerating(true)
-            if (event.type === 'agent') {
+            if (event.type === 'routing') {
+              setPreview('')
+              setBusy(event.route === 'classic' ? 'Checking the best passages…' :
+                event.route === 'planned' ? 'Checking evidence for each part…' :
+                event.route === 'refined' ? 'Checking the explanation against its sources…' :
+                event.route === 'recovery' ? 'Searching with alternative technical terms…' :
+                event.route === 'focused' ? 'Looking for missing details…' :
+                event.route === 'escalated' ? 'Checking additional evidence…' : 'Planning a multi-part answer…')
+            } else if (event.type === 'agent') {
               const stages = { search: event.strategy ? event.strategy + ' · search ' + event.searches + ' of ' + event.budget
                 : 'Searching documents · pass ' + event.searches,
                 plan: 'Checking coverage…', synthesize: 'Writing from the evidence…', claims: 'Checking individual claims…', review: 'Checking citations…' }
@@ -267,6 +289,16 @@ export default function Chat() {
             backToChat()
           })}><MessageSquare /><span>{c.title}</span></button>)}
       </div>
+      {choices.length > 0 && <label className="model-picker">Answer model
+        <select aria-label="Answer model" value={chatModel || ''} disabled={!!busy}
+          onChange={event => {
+            setSelectedModel(event.target.value)
+            localStorage.setItem('chatModel', event.target.value)
+          }}>
+          <option value="">Default · {defaultModel}</option>
+          {choices.filter(name => name !== defaultModel).map(name => <option key={name}>{name}</option>)}
+        </select>
+      </label>}
       <button className="health" title="Check Spring, Python and Ollama" onClick={check} disabled={checking}>
         <Activity />{checking ? 'Checking services…' : health}
         <i className={health === 'Services online' ? 'online' : ''} />
@@ -328,10 +360,9 @@ export default function Chat() {
             <div className="tools">
               <a href="#documents" title="Open library" aria-label="Library"><FileText /></a>
               <Collection names={names} value={scope} change={setScope} />
-              <select aria-label="Answer mode" value={mode} disabled={!!busy} onChange={e => {
-                setMode(e.target.value)
-                localStorage.setItem('ragMode', e.target.value)
-              }}>
+              <select aria-label="Answer mode" value={mode} disabled={!!busy} onChange={e => chooseMode(e.target.value)}>
+                <option value="adaptive">Adaptive</option>
+                <option value="planned">Adaptive + evidence plan (beta)</option>
                 <option value="agentic">Agentic</option>
                 <option value="classic">Classic</option>
               </select>
@@ -350,7 +381,7 @@ export default function Chat() {
           </div> : <small>Check the cited passages for accuracy.</small>}
         </div>
       </div>
-      <div className="page" hidden={page !== 'Search'}><Search key={JSON.stringify(scope)} scope={scope} setScope={setScope} names={names} mode={mode} /></div>
+      <div className="page" hidden={page !== 'Search'}><Search key={JSON.stringify(scope)} scope={scope} setScope={setScope} names={names} mode={mode} chooseMode={chooseMode} chatModel={chatModel} /></div>
       <div className="page" hidden={page !== 'Documents'}><Library setNames={setNames} route={route} /></div>
     </main>
   </div>

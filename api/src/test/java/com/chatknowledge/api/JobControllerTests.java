@@ -42,4 +42,38 @@ class JobControllerTests {
             jobs.shutdown();
         }
     }
+
+    @Test
+    void rebuildDoesNotSkipIndexedFilesAndResumesAfterRestart(@TempDir Path root) throws Exception {
+        UUID id = UUID.randomUUID();
+        Path dir = Files.createDirectory(root.resolve(id.toString()));
+        Files.createFile(dir.resolve("content"));
+        Files.writeString(dir.resolve("chunks.json"), "old");
+        var calls = new AtomicInteger();
+        var mapper = JsonMapper.builder().build();
+        var chunks = new ChunkController(root, null) {
+            @Override byte[] parse(UUID next) { return new byte[]{42}; }
+            @Override void replace(UUID next, byte[] data) {
+                assertEquals(id, next);
+                assertEquals(42, data[0]);
+                calls.incrementAndGet();
+            }
+        };
+        for (boolean resume : List.of(false, true)) {
+            var jobs = new JobController(chunks, root, mapper);
+            try {
+                if (resume) {
+                    Files.write(root.resolve("jobs.json"), mapper.writeValueAsBytes(Map.of(id, "rebuild-indexing")));
+                    jobs.recover();
+                } else {
+                    jobs.rebuild(Set.of(id));
+                }
+                for (int i = 0; i < 100 && !"done".equals(jobs.status().get(id)); i++) Thread.sleep(20);
+                assertEquals("done", jobs.status().get(id));
+            } finally {
+                jobs.shutdown();
+            }
+        }
+        assertEquals(2, calls.get());
+    }
 }

@@ -144,11 +144,11 @@ export default function Library({ setNames, route }) {
     return () => { cancelled = true; clearTimeout(timer) }
   }, [running])
 
-  async function batch(ids) {
+  async function batch(ids, rebuild = false) {
     if (ids.length > 5000) return setMessage('Select up to 5,000 documents per batch.')
     setStarting(true)
     try {
-      const response = await fetch('/api/jobs', { method: 'POST',
+      const response = await fetch(rebuild ? '/api/jobs/rebuild' : '/api/jobs', { method: 'POST',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ids) })
       if (response.status === 409) {
         await refresh()
@@ -208,6 +208,13 @@ export default function Library({ setNames, route }) {
         {count > 0 && <button onClick={() => run(() => batch(targets.selected))}>
           Chunk &amp; index selected ({count})
         </button>}
+        <button disabled={!visible.length} onClick={() => {
+          const ids = count ? targets.selected : targets.all
+          if (window.confirm('Rebuild chunks and embeddings for ' + ids.length +
+              ' files? Original files stay unchanged. This can take several minutes.')) {
+            run(() => batch(ids, true))
+          }
+        }}>Rebuild {count ? 'selected' : 'visible'} ({count || visible.length})</button>
         <button onClick={() => run(refresh)}>Refresh library</button>
       </div>
       {!visible.length && <p>{items.length ? 'No matching documents.' : 'No documents yet.'}</p>}

@@ -1,8 +1,10 @@
 """Bounded, request-local retrieval observations. No model prompts or passage copies."""
 import re
+from time import monotonic
 
 import memory
 import ranking
+import runtime
 import understanding
 
 
@@ -44,6 +46,25 @@ class Trace:
         self.pool = []
         self.stage = "retrieval"
         self.plan = None
+        self.routing = None
+        self.markdown_context = False
+        self.audit = None
+        self.started = self.last = monotonic()
+        self.current = "prepare"
+        self.times = {}
+        self.claim_calls = 0
+        self.steps = []
+
+    def observe(self, event, passages=()):
+        # Record counts only. Prompts, drafts and private text stay request-local.
+        self.steps.append(dict(event=event, passages=len(passages)))
+
+    def phase(self, name):
+        now = monotonic()
+        self.times[self.current] = self.times.get(self.current, 0) + (now - self.last) * 1000
+        self.current, self.last = name, now
+        if name == "claims":
+            self.claim_calls += 1
 
     def record(self, phrase, candidates, accepted):
         self.pool.extend(accepted)
@@ -66,13 +87,23 @@ class Trace:
             outcome = "missing_parts"
         else:
             outcome = self.stage
-        return dict(response, diagnostics=dict(**summary, outcome=outcome, attempts=self.attempts, plan=self.plan))
+        gap = self.audit.explain(self.pool, self.steps) if self.audit and response["status"] == "insufficient_evidence" else None
+        self.phase("done")
+        timing = dict(totalMs=round((self.last - self.started) * 1000))
+        if self.plan:
+            timing.update(stages={k: round(ms) for k, ms in self.times.items()}, claimCalls=self.claim_calls)
+        return dict(response, diagnostics=dict(**summary, outcome=outcome, attempts=self.attempts, gap=gap,
+                                               plan=self.plan, routing=self.routing, timing=timing, model=runtime.chat_model(), steps=self.steps))
 
 
 def run(engine, query, limit, history, collection, publish=None, enabled=False, search_budget=None):
     trace = Trace(query) if enabled else None
+    if trace and not understanding.pair(query) and not understanding.parts(query):
+        from knowledge_gap import Audit
+        trace.audit = Audit(query)
     options = {} if search_budget is None else {"search_budget": search_budget}
     result = engine.answer(query, limit, history, collection, publish, trace=trace, **options)
-    if trace and result["status"] == "answered" and result.get("sources"):
+    if (trace and result["status"] == "answered" and result.get("sources")
+            and not result.get("verification", {}).get("conflicts")):
         result = dict(result, memory=memory.snapshot(query, history, result["answer"]))
     return trace.result(result) if trace else result
